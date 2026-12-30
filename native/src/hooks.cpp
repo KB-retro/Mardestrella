@@ -82,9 +82,17 @@ bool g_hasCamResStretch = false;
 
 std::size_t g_offMobilePrevRes = 0;
 bool g_hasMobilePrevRes = false;
+std::size_t g_offMobileMinAR = 0;
+bool g_hasMobileMinAR = false;
+std::size_t g_offMobileMaxAR = 0;
+bool g_hasMobileMaxAR = false;
 
 std::size_t g_offResCtrlDirty = 0;
 bool g_hasResCtrlDirty = false;
+std::size_t g_offResCtrlMinAR = 0;
+bool g_hasResCtrlMinAR = false;
+std::size_t g_offResCtrlMaxAR = 0;
+bool g_hasResCtrlMaxAR = false;
 
 std::size_t g_offTouchLockedHidden = 0;
 bool g_hasTouchLockedHidden = false;
@@ -207,7 +215,7 @@ std::unordered_map<void*, OrthoState> g_orthoStates;
 std::unordered_map<void*, PpcState> g_ppcStates;
 uint32_t g_appliedGenMobile = 0;
 uint32_t g_appliedGenRes = 0;
-uint32_t g_appliedGenFps = 0;
+uint32_t g_appliedGenFps = 0xFFFFFFFFu;
 uint32_t g_appliedGenTouch = 0;
 
 void ApplyFpsIfNeeded() {
@@ -282,23 +290,31 @@ Vec2Int HookCalcFittedRes(Vec2Int refRes, Vec2 maxAR, Vec2 minAR, const void* me
 
 void HookMobileLateUpdate(void* self, const void* method) {
     ApplyFpsIfNeeded();
-    if (self && g_hasMobilePrevRes) {
-        const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
-        if (gen != g_appliedGenMobile) {
-            g_appliedGenMobile = gen;
-            FieldAt<Vec2Int>(self, g_offMobilePrevRes) = {0, 0};
-            LOGI("Triggered MobileResolutionManager refresh (gen=%u)", gen);
+    if (self) {
+        if (g_hasMobileMinAR) FieldAt<Vec2>(self, g_offMobileMinAR) = {1.0f, 2.0f};
+        if (g_hasMobileMaxAR) FieldAt<Vec2>(self, g_offMobileMaxAR) = {4.0f, 1.0f};
+        if (g_hasMobilePrevRes) {
+            const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
+            if (gen != g_appliedGenMobile) {
+                g_appliedGenMobile = gen;
+                FieldAt<Vec2Int>(self, g_offMobilePrevRes) = {0, 0};
+                LOGI("Triggered MobileResolutionManager refresh (gen=%u)", gen);
+            }
         }
     }
     origMobileLateUpdate(self, method);
 }
 
 void HookResCtrlProcess(void* self, const void* method) {
-    if (self && g_hasResCtrlDirty) {
-        const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
-        if (gen != g_appliedGenRes) {
-            g_appliedGenRes = gen;
-            FieldAt<uint8_t>(self, g_offResCtrlDirty) = 1;
+    if (self) {
+        if (g_hasResCtrlMinAR) FieldAt<Vec2>(self, g_offResCtrlMinAR) = {1.0f, 2.0f};
+        if (g_hasResCtrlMaxAR) FieldAt<Vec2>(self, g_offResCtrlMaxAR) = {4.0f, 1.0f};
+        if (g_hasResCtrlDirty) {
+            const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
+            if (gen != g_appliedGenRes) {
+                g_appliedGenRes = gen;
+                FieldAt<uint8_t>(self, g_offResCtrlDirty) = 1;
+            }
         }
     }
     origResCtrlProcess(self, method);
@@ -514,6 +530,8 @@ void InstallAllGameHooks() {
     // 1. MobileResolutionManager (Playdigious)
     if (auto* cls = il2cpp::FindClass("", "MobileResolutionManager")) {
         g_hasMobilePrevRes = il2cpp::FindFieldOffset(cls, "prevScreenResolution", g_offMobilePrevRes);
+        g_hasMobileMinAR = il2cpp::FindFieldOffset(cls, "minReferenceAspectRatio", g_offMobileMinAR);
+        g_hasMobileMaxAR = il2cpp::FindFieldOffset(cls, "maxReferenceAspectRatio", g_offMobileMaxAR);
         HookFn(il2cpp::FindMethodPtr(cls, "get_minAspect", 0), HookMobileMinAspect, &origMobileMinAspect, "MobileResolutionManager.get_minAspect");
         HookFn(il2cpp::FindMethodPtr(cls, "get_maxAspect", 0), HookMobileMaxAspect, &origMobileMaxAspect, "MobileResolutionManager.get_maxAspect");
         HookFn(il2cpp::FindMethodPtr(cls, "CalculateAspectFittedResolution", 3), HookCalcFittedRes, &origCalcFittedRes, "MobileResolutionManager.CalculateAspectFittedResolution");
@@ -523,6 +541,8 @@ void InstallAllGameHooks() {
     // 2. ResolutionController
     if (auto* cls = il2cpp::FindClass("", "ResolutionController")) {
         g_hasResCtrlDirty = il2cpp::FindFieldOffset(cls, "dirty", g_offResCtrlDirty);
+        g_hasResCtrlMinAR = il2cpp::FindFieldOffset(cls, "minReferenceAspectRatio", g_offResCtrlMinAR);
+        g_hasResCtrlMaxAR = il2cpp::FindFieldOffset(cls, "maxReferenceAspectRatio", g_offResCtrlMaxAR);
         HookFn(il2cpp::FindMethodPtr(cls, "get_minAspect", 0), HookResCtrlMinAspect, &origResCtrlMinAspect, "ResolutionController.get_minAspect");
         HookFn(il2cpp::FindMethodPtr(cls, "get_maxAspect", 0), HookResCtrlMaxAspect, &origResCtrlMaxAspect, "ResolutionController.get_maxAspect");
         HookFn(il2cpp::FindMethodPtr(cls, "Process", 0), HookResCtrlProcess, &origResCtrlProcess, "ResolutionController.Process");
@@ -580,20 +600,9 @@ void InstallAllGameHooks() {
         HookFn(il2cpp::FindMethodPtr(cls, "OnControllerChanged", 2), HookTouchOnCtrlChanged, &origTouchOnCtrlChanged, "InGameTouchUI.OnControllerChanged");
     }
 
-    // Apply initial FPS immediately
-    if (origAppSetTargetFps) {
-        origAppSetTargetFps(config::g.targetFps.load(std::memory_order_relaxed));
-    }
+    // Target FPS is applied on the Unity main thread during the first LateUpdate/TouchUpdate frame
+    // via g_appliedGenFps = 0xFFFFFFFFu.
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());
-}
-
-int HookScreenGetWidthBootstrap() {
-    if (!g_hooksInstalled.load(std::memory_order_relaxed)) {
-        if (il2cpp::FindClass("", "MobileResolutionManager") != nullptr) {
-            InstallAllGameHooks();
-        }
-    }
-    return origScreenGetWidth();
 }
 
 void* InitThread(void*) {
@@ -614,30 +623,45 @@ void* InitThread(void*) {
         return nullptr;
     }
 
+    il2cpp::Domain* domain = nullptr;
     for (int i = 0; i < 600; ++i) {
-        if (il2cpp::g.domain_get() != nullptr) break;
+        domain = il2cpp::g.domain_get();
+        if (domain != nullptr) break;
         usleep(50000);
     }
-    if (!il2cpp::g.domain_get()) {
+    if (!domain) {
         LOGE("IL2CPP domain not initialized");
         return nullptr;
     }
 
+    void* il2cppThread = il2cpp::g.thread_attach(domain);
     // Resolve icalls (retry briefly while Unity finishes registering internal calls)
     for (int i = 0; i < 200; ++i) {
         ResolveUnityIcalls();
         if (fnScreenGetWidth && fnScreenGetHeight && fnCameraSetOrthoSize && fnAppSetTargetFps) break;
         usleep(50000);
     }
-    if (!fnScreenGetWidth) {
-        LOGE("UnityEngine.Screen::get_width icall not found");
-        return nullptr;
+
+    // Poll cleanly for Assembly-CSharp instead of hooking UnityEngine.Screen::get_width
+    bool found = false;
+    for (int i = 0; i < 600; ++i) {
+        if (il2cpp::FindClass("", "MobileResolutionManager") != nullptr) {
+            found = true;
+            break;
+        }
+        usleep(100000); // 100 ms (up to 60s)
     }
 
-    // Attach this thread temporarily just in case Assembly-CSharp is already ready
-    il2cpp::g.thread_attach(il2cpp::g.domain_get());
-    HookFn(reinterpret_cast<void*>(fnScreenGetWidth), HookScreenGetWidthBootstrap, &origScreenGetWidth, "Screen.get_width (bootstrap)");
-    LOGI("Bootstrap hook armed; waiting for Assembly-CSharp on main thread");
+    if (found) {
+        InstallAllGameHooks();
+    } else {
+        LOGE("Timed out waiting for MobileResolutionManager class");
+    }
+
+    if (il2cppThread && il2cpp::g.thread_detach) {
+        il2cpp::g.thread_detach(il2cppThread);
+    }
+    LOGI("Mardestrella init thread finished (found=%d)", found ? 1 : 0);
     return nullptr;
 }
 

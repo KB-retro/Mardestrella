@@ -218,9 +218,9 @@ public class OpcionesActivity extends Activity {
                     startActivityForResult(i, REQ_PICK_BGM);
                 });
                 if (!Ajustes.bsoUri(c).isEmpty()) {
-                    botonAccion(Idioma.t(c, "✕  Quitar música personalizada"), false, () -> {
+                    botonAccion(Idioma.t(c, "✕  Volver a la música del juego"), false, () -> {
                         Ajustes.setBsoUri(c, "");
-                        MusicaLanzador.parar();
+                        MusicaLanzador.actualizar(c);
                         mostrar();
                     });
                 }
@@ -325,7 +325,7 @@ public class OpcionesActivity extends Activity {
                 box.addView(autor);
 
                 TextView gracias = Estilo.texto(this,
-                        Idioma.t(c, "Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix) y a @Juanmote"),
+                        Idioma.t(c, "Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix)"),
                         12f, Estilo.CIAN, false);
                 gracias.setGravity(Gravity.CENTER);
                 LinearLayout.LayoutParams lpg = new LinearLayout.LayoutParams(-1, -2);

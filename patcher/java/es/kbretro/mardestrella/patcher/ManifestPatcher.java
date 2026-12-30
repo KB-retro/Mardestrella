@@ -7,6 +7,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** Pure-Java binary AndroidManifest.xml (AXML) patcher matching scripts/patch_manifest.py. */
 public final class ManifestPatcher {
@@ -28,9 +29,73 @@ public final class ManifestPatcher {
     private static final String ACT_OPCIONES = PKG + ".OpcionesActivity";
     private static final String ACT_BACKUP = PKG + ".BackupActivity";
 
+    private static final String[] MOD_PREFIXES = {
+        "apkvision.",
+        "com.apkvision.",
+        "androidx.loader.app.services.",
+        "np.dcc.",
+        "com.lgl.",
+        "uk.lgl.",
+        "com.modmenu.",
+        "com.platinmods.",
+        "com.an1.",
+        "com.fiveplay.",
+        "com.happymod.",
+        "com.liteapks.",
+        "com.moddroid.",
+        "com.apkmody.",
+        "com.modyolo.",
+        "com.androidrepublic.",
+        "com.blackmod.",
+        "com.polarmods.",
+        "com.gamemod.",
+        "com.gamedva.",
+        "com.apkaward.",
+        "com.techbigs.",
+        "com.androeed.",
+        "com.pdalife.",
+        "com.revdl.",
+        "com.mobdisc.",
+    };
+
+    public static final class Result {
+        public final byte[] bytes;
+        public final int cleanedComponents;
+        public final boolean cleanedAppName;
+        public final boolean removedOverlayPerm;
+
+        Result(byte[] bytes, int cleanedComponents, boolean cleanedAppName, boolean removedOverlayPerm) {
+            this.bytes = bytes;
+            this.cleanedComponents = cleanedComponents;
+            this.cleanedAppName = cleanedAppName;
+            this.removedOverlayPerm = removedOverlayPerm;
+        }
+
+        public int totalCleaned() {
+            return cleanedComponents + (cleanedAppName ? 1 : 0) + (removedOverlayPerm ? 1 : 0);
+        }
+    }
+
     private ManifestPatcher() {}
 
+    private static boolean isThirdPartyModName(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String low = name.toLowerCase(Locale.ROOT);
+        for (String p : MOD_PREFIXES) {
+            if (low.startsWith(p)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isMardestrellaActivity(String name) {
+        return name != null && name.startsWith(PKG + ".");
+    }
+
     public static byte[] patch(byte[] data) throws IOException {
+        return patchWithReport(data).bytes;
+    }
+
+    public static Result patchWithReport(byte[] data) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         int ftype = buf.getShort(0) & 0xFFFF;
         int fhsize = buf.getShort(2) & 0xFFFF;
@@ -59,6 +124,24 @@ public final class ManifestPatcher {
             throw new IOException("AndroidManifest.xml sin nodo raíz");
         }
 
+        int cleanedComponents = 0;
+        boolean cleanedAppName = false;
+        boolean removedOverlayPerm = false;
+
+        // 1. Remove SYSTEM_ALERT_WINDOW (floating mod menu permission)
+        List<Object> keptRootChildren = new ArrayList<>();
+        for (Object ch : root.children) {
+            if (ch instanceof Node && "uses-permission".equals(sp.get(((Node) ch).name))) {
+                Attr na = ((Node) ch).findAttr(sp, "name");
+                if (na != null && "android.permission.SYSTEM_ALERT_WINDOW".equals(sp.get(na.data))) {
+                    removedOverlayPerm = true;
+                    continue;
+                }
+            }
+            keptRootChildren.add(ch);
+        }
+        root.children = keptRootChildren;
+
         int idxLanzador = sp.ensure(ACT_LANZADOR);
         int idxJuego = sp.ensure(ACT_JUEGO);
         int idxOpciones = sp.ensure(ACT_OPCIONES);
@@ -74,6 +157,44 @@ public final class ManifestPatcher {
         if (appNode == null) {
             throw new IOException("Falta <application> en AndroidManifest.xml");
         }
+
+        // 2. Strip third-party mod android:name on <application>
+        Attr appNameAttr = appNode.findAttr(sp, "name");
+        if (appNameAttr != null && isThirdPartyModName(sp.get(appNameAttr.data))) {
+            appNode.attrs.remove(appNameAttr);
+            cleanedAppName = true;
+        }
+
+        // 3. Remove third-party mod components and old Mardestrella activities (idempotent re-patch)
+        List<Node> savedLauncherFilters = new ArrayList<>();
+        List<Object> keptAppChildren = new ArrayList<>();
+        for (Object ch : appNode.children) {
+            if (ch instanceof Node) {
+                Node n = (Node) ch;
+                String tag = sp.get(n.name);
+                if ("activity".equals(tag) || "service".equals(tag)
+                        || "receiver".equals(tag) || "provider".equals(tag)) {
+                    Attr na = n.findAttr(sp, "name");
+                    String cname = (na != null) ? sp.get(na.data) : "";
+                    if (isThirdPartyModName(cname)) {
+                        cleanedComponents++;
+                        continue;
+                    }
+                    if ("activity".equals(tag) && isMardestrellaActivity(cname)) {
+                        if (ACT_LANZADOR.equals(cname)) {
+                            for (Object sub : n.children) {
+                                if (isLauncherFilter(sp, sub)) {
+                                    savedLauncherFilters.add(((Node) sub).cloneNode());
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            keptAppChildren.add(ch);
+        }
+        appNode.children = keptAppChildren;
 
         Node unityAct = null;
         int unityIdx = -1;
@@ -100,6 +221,9 @@ public final class ManifestPatcher {
             } else {
                 keptChildren.add(ch);
             }
+        }
+        if (launcherFilters.isEmpty()) {
+            launcherFilters.addAll(savedLauncherFilters);
         }
         if (launcherFilters.isEmpty()) {
             throw new IOException("UnityPlayerActivity no tiene intent-filter LAUNCHER");
@@ -148,7 +272,7 @@ public final class ManifestPatcher {
         out.putShort((short) 8);
         out.putInt(8 + bodyBytes.length);
         out.put(bodyBytes);
-        return out.array();
+        return new Result(out.array(), cleanedComponents, cleanedAppName, removedOverlayPerm);
     }
 
     private static boolean isLauncherFilter(StringPool sp, Object obj) {

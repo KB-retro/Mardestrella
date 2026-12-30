@@ -224,6 +224,44 @@ def parse_tree(data: bytes, start: int):
     return prefix_chunks, root, suffix_chunks
 
 
+MOD_PREFIXES = (
+    "apkvision.",
+    "com.apkvision.",
+    "androidx.loader.app.services.",
+    "np.dcc.",
+    "com.lgl.",
+    "uk.lgl.",
+    "com.modmenu.",
+    "com.platinmods.",
+    "com.an1.",
+    "com.fiveplay.",
+    "com.happymod.",
+    "com.liteapks.",
+    "com.moddroid.",
+    "com.apkmody.",
+    "com.modyolo.",
+    "com.androidrepublic.",
+    "com.blackmod.",
+    "com.polarmods.",
+    "com.gamemod.",
+    "com.gamedva.",
+    "com.apkaward.",
+    "com.techbigs.",
+    "com.androeed.",
+    "com.pdalife.",
+    "com.revdl.",
+    "com.mobdisc.",
+)
+
+
+def is_third_party_mod_name(name: str) -> bool:
+    return bool(name) and name.lower().startswith(MOD_PREFIXES)
+
+
+def is_mardestrella_activity(name: str) -> bool:
+    return bool(name) and name.startswith(f"{PKG}.")
+
+
 def patch_manifest_bytes(data: bytes) -> bytes:
     ftype, fhsize, fsize = struct.unpack_from("<HHI", data, 0)
     assert ftype == RES_XML_TYPE and fhsize == 8, f"Not valid binary AXML (type={ftype:#x})"
@@ -243,12 +281,6 @@ def patch_manifest_bytes(data: bytes) -> bytes:
 
     prefix, root, suffix = parse_tree(data, pos)
     assert root is not None
-
-    # Ensure new activity names exist in string pool
-    idx_lanzador = sp.ensure(ACT_LANZADOR)
-    idx_juego = sp.ensure(ACT_JUEGO)
-    idx_opciones = sp.ensure(ACT_OPCIONES)
-    idx_backup = sp.ensure(ACT_BACKUP)
 
     def attr_val(node, target_name):
         for a in node.attrs:
@@ -284,12 +316,50 @@ def patch_manifest_bytes(data: bytes) -> bytes:
                     return True
         return False
 
+    # 1. Remove SYSTEM_ALERT_WINDOW (floating mod-menu permission)
+    root.children = [
+        ch for ch in root.children
+        if not (
+            isinstance(ch, Node)
+            and sp.get(ch.name) == "uses-permission"
+            and attr_val(ch, "name") is not None
+            and sp.get(attr_val(ch, "name").data) == "android.permission.SYSTEM_ALERT_WINDOW"
+        )
+    ]
+
+    # Ensure new activity names exist in string pool
+    idx_lanzador = sp.ensure(ACT_LANZADOR)
+    idx_juego = sp.ensure(ACT_JUEGO)
+    idx_opciones = sp.ensure(ACT_OPCIONES)
+    idx_backup = sp.ensure(ACT_BACKUP)
+
     app_node = None
     for ch in root.children:
         if isinstance(ch, Node) and sp.get(ch.name) == "application":
             app_node = ch
             break
     assert app_node is not None, "Missing <application>"
+
+    # 2. Strip third-party mod android:name on <application>
+    app_name_attr = attr_val(app_node, "name")
+    if app_name_attr is not None and is_third_party_mod_name(sp.get(app_name_attr.data)):
+        app_node.attrs.remove(app_name_attr)
+
+    # 3. Remove third-party mod components and old Mardestrella activities (idempotent)
+    saved_launcher_filters = []
+    kept_app_children = []
+    for ch in app_node.children:
+        if isinstance(ch, Node) and sp.get(ch.name) in ("activity", "service", "receiver", "provider"):
+            na = attr_val(ch, "name")
+            cname = sp.get(na.data) if na is not None else ""
+            if is_third_party_mod_name(cname):
+                continue
+            if sp.get(ch.name) == "activity" and is_mardestrella_activity(cname):
+                if cname == ACT_LANZADOR:
+                    saved_launcher_filters.extend(c.clone() for c in ch.children if is_launcher_filter(c))
+                continue
+        kept_app_children.append(ch)
+    app_node.children = kept_app_children
 
     unity_act = None
     for ch in app_node.children:
@@ -300,8 +370,10 @@ def patch_manifest_bytes(data: bytes) -> bytes:
                 break
     assert unity_act is not None, "Missing UnityPlayerActivity"
 
-    # Extract launcher intent-filter from UnityPlayerActivity
+    # Extract launcher intent-filter from UnityPlayerActivity (or previous LanzadorActivity)
     launcher_filters = [c for c in unity_act.children if is_launcher_filter(c)]
+    if not launcher_filters:
+        launcher_filters = saved_launcher_filters
     assert launcher_filters, "UnityPlayerActivity has no launcher intent-filter"
 
     # Strip launcher intent-filter from original UnityPlayerActivity & set exported=false

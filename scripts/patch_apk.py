@@ -115,6 +115,36 @@ def read_cd_entries(f, cd_offset, total_entries):
     return entries
 
 
+MOD_ASSET_PREFIXES = (
+    "assets/avconfig.json",
+    "assets/apkvision",
+    "assets/modmenu",
+    "assets/lgl",
+    "assets/platinmods",
+    "assets/5play",
+    "assets/an1",
+    "assets/happymod",
+    "assets/liteapks",
+    "assets/moddroid",
+    "assets/apkmody",
+    "assets/modyolo",
+    "assets/androeed",
+)
+MOD_LIB_PREFIXES = (
+    "lib/arm64-v8a/liblgl",
+    "lib/arm64-v8a/libmodmenu",
+    "lib/arm64-v8a/libplatinmods",
+    "lib/arm64-v8a/libapkvision",
+    "lib/arm64-v8a/libcheat",
+    "lib/arm64-v8a/liban1",
+    "lib/arm64-v8a/lib5play",
+    "lib/arm64-v8a/libhappymod",
+    "lib/arm64-v8a/libmoddroid",
+    "lib/arm64-v8a/libapkmody",
+)
+MARDESTRELLA_MARKER = b"Les/kbretro/mardestrella/LanzadorActivity;"
+
+
 def is_old_sig(name: str) -> bool:
     u = name.upper()
     if not u.startswith("META-INF/"):
@@ -123,6 +153,15 @@ def is_old_sig(name: str) -> bool:
     if "/" in base:
         return False
     return base == "MANIFEST.MF" or base.endswith(".SF") or base.endswith(".RSA") or base.endswith(".DSA") or base.endswith(".EC")
+
+
+def is_third_party_mod_file(name: str) -> bool:
+    low = name.lower()
+    if any(low.startswith(p) for p in MOD_ASSET_PREFIXES):
+        return True
+    if low.endswith(".so") and any(low.startswith(p) for p in MOD_LIB_PREFIXES):
+        return True
+    return False
 
 
 def copy_entry_raw(fin, fout, e):
@@ -305,22 +344,32 @@ def main():
             cd_off, cd_sz, n_entries = find_eocd(fin)
             entries = read_cd_entries(fin, cd_off, n_entries)
 
-            # Determine next classes<N>.dex slot
+            # Determine next classes<N>.dex slot (replace existing Mardestrella DEX if re-patching)
             max_dex = 1
+            max_dex_entry = None
             manifest_entry = None
             for e in entries:
                 m = re.match(r"^classes(\d*)\.dex$", e["name"])
                 if m:
                     num = int(m.group(1)) if m.group(1) else 1
-                    max_dex = max(max_dex, num)
+                    if num >= max_dex:
+                        max_dex = num
+                        max_dex_entry = e
                 if e["name"] == "AndroidManifest.xml":
                     manifest_entry = e
             if manifest_entry is None:
                 raise RuntimeError("AndroidManifest.xml not found in APK")
             next_dex_name = f"classes{max_dex + 1}.dex"
-            print(f"[1/4] Patching manifest and copying {n_entries} entries (adding {next_dex_name})...")
+            if max_dex_entry is not None and max_dex_entry["usize"] < 8_000_000:
+                try:
+                    if MARDESTRELLA_MARKER in read_entry_bytes(fin, max_dex_entry):
+                        next_dex_name = max_dex_entry["name"]
+                except Exception:
+                    pass
+            print(f"[1/4] Patching manifest, cleaning mods, and copying {n_entries} entries (using {next_dex_name})...")
 
             out_cd = []
+            removed_mods = 0
             for e in entries:
                 name = e["name"]
                 if is_old_sig(name):
@@ -331,7 +380,12 @@ def main():
                     continue
                 if name == next_dex_name:
                     continue
+                if is_third_party_mod_file(name):
+                    removed_mods += 1
+                    continue
                 out_cd.append(copy_entry_raw(fin, fout, e))
+            if removed_mods:
+                print(f"      Removed {removed_mods} third-party mod file(s).")
 
             # Inject patched AndroidManifest.xml
             patched_manifest = patch_manifest_bytes(read_entry_bytes(fin, manifest_entry))

@@ -36,8 +36,8 @@ javac --release 11 -classpath "$ANDROID_JAR" -d "$REPO_ROOT/build/classes" \
   "$REPO_ROOT"/build/classes/es/kbretro/mardestrella/*.class
 mv "$REPO_ROOT/build/classes.dex" "$REPO_ROOT/build/classes5.dex"
 
-# 3. Build standalone Mardestrella-Patcher-v1.0.0.apk
-echo "==> [3/3] Building Mardestrella-Patcher-v1.0.0.apk..."
+# 3. Build standalone Mardestrella-Patcher-v1.0.1.apk
+echo "==> [3/3] Building Mardestrella-Patcher-v1.0.1.apk..."
 PWORK="$REPO_ROOT/build/patcher"
 rm -rf "$PWORK"
 mkdir -p "$PWORK/res_flat" "$PWORK/classes" "$PWORK/apksig_classes" "$PWORK/apk_root/assets/payload/mardestrella"
@@ -69,6 +69,7 @@ cp "$PWORK/dex/classes.dex" "$PWORK/apk_root/classes.dex"
 cp "$REPO_ROOT/build/libmardestrella.so" "$PWORK/apk_root/assets/payload/libmardestrella.so"
 cp "$REPO_ROOT/build/classes5.dex" "$PWORK/apk_root/assets/payload/classes5.dex"
 cp "$REPO_ROOT/patcher/keystore/mardestrella_sign.p12" "$PWORK/apk_root/assets/payload/mardestrella_sign.p12"
+cp "$REPO_ROOT/patcher/assets/payload/packed_codebooks_aoTuV_603.bin" "$PWORK/apk_root/assets/payload/packed_codebooks_aoTuV_603.bin"
 cp "$REPO_ROOT"/launcher/assets/mardestrella/* "$PWORK/apk_root/assets/payload/mardestrella/"
 
 python3 - "$PWORK/base.apk" "$PWORK/apk_root" "$PWORK/unsigned.apk" << 'PY'
@@ -96,8 +97,8 @@ PY
   --ks-pass pass:mardestrella \
   --ks-key-alias mardestrella \
   --key-pass pass:mardestrella \
-  --out "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.0.apk" \
+  --out "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.1.apk" \
   "$PWORK/aligned.apk"
 
 echo "==> Build complete:"
-ls -lh "$REPO_ROOT/build/libmardestrella.so" "$REPO_ROOT/build/classes5.dex" "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.0.apk"
+ls -lh "$REPO_ROOT/build/libmardestrella.so" "$REPO_ROOT/build/classes5.dex" "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.1.apk"

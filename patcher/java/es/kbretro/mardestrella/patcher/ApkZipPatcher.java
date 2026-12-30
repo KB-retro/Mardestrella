@@ -9,8 +9,10 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
@@ -18,7 +20,7 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
-/** Streaming pure-Java raw-ZIP APK patcher with built-in 16 KB ELF / 4-byte STORED alignment and ZIP64 support. */
+/** Streaming pure-Java raw-ZIP APK patcher with mod cleaner, BYO WEM->Ogg extraction, 16 KB ELF alignment, and ZIP64 support. */
 public final class ApkZipPatcher {
     private static final int SIG_LFH = 0x04034B50;
     private static final int SIG_CDH = 0x02014B50;
@@ -30,6 +32,47 @@ public final class ApkZipPatcher {
     private static final int ALIGN_STORED = 4;
     private static final long U32_MAX = 0xFFFFFFFFL;
 
+    private static final byte[] MARDESTRELLA_MARKER =
+            "Les/kbretro/mardestrella/LanzadorActivity;".getBytes(StandardCharsets.UTF_8);
+
+    private static final String[] MOD_ASSET_PREFIXES = {
+        "assets/avconfig.json",
+        "assets/apkvision",
+        "assets/modmenu",
+        "assets/lgl",
+        "assets/platinmods",
+        "assets/5play",
+        "assets/an1",
+        "assets/happymod",
+        "assets/liteapks",
+        "assets/moddroid",
+        "assets/apkmody",
+        "assets/modyolo",
+        "assets/androeed",
+    };
+
+    private static final String[] MOD_LIB_PREFIXES = {
+        "lib/arm64-v8a/liblgl",
+        "lib/arm64-v8a/libmodmenu",
+        "lib/arm64-v8a/libplatinmods",
+        "lib/arm64-v8a/libapkvision",
+        "lib/arm64-v8a/libcheat",
+        "lib/arm64-v8a/liban1",
+        "lib/arm64-v8a/lib5play",
+        "lib/arm64-v8a/libhappymod",
+        "lib/arm64-v8a/libmoddroid",
+        "lib/arm64-v8a/libapkmody",
+    };
+
+    private static final String WEM_BASE = "assets/Audio/GeneratedSoundBanks/Android/Media/";
+    private static final String[] TITLE_WEM_CANDIDATES = {
+        WEM_BASE + "417355135.wem",  // titlescreen_Sun_140.wav
+        WEM_BASE + "70369920.wem",   // SoS-Title Screen 140 1barIntro 4.wav
+        WEM_BASE + "1056035866.wem", // titlescreen_Moon_140.wav
+        WEM_BASE + "231260169.wem",  // TitleScreenDLC_140.wav
+    };
+    private static final String MOON_WEM_PATH = WEM_BASE + "1056035866.wem";
+
     public interface ProgressListener {
         void onProgress(String stage, int percent);
     }
@@ -37,6 +80,20 @@ public final class ApkZipPatcher {
     public interface PayloadSource {
         byte[] readBytes(String name) throws IOException;
         List<String> listAssetFiles() throws IOException;
+    }
+
+    public static final class PatchReport {
+        public final int removedModFiles;
+        public final int removedManifestMods;
+        public final boolean bgmExtracted;
+        public final String bgmSummary;
+
+        PatchReport(int removedModFiles, int removedManifestMods, boolean bgmExtracted, String bgmSummary) {
+            this.removedModFiles = removedModFiles;
+            this.removedManifestMods = removedManifestMods;
+            this.bgmExtracted = bgmExtracted;
+            this.bgmSummary = bgmSummary;
+        }
     }
 
     private static final class Entry {
@@ -49,49 +106,66 @@ public final class ApkZipPatcher {
 
     private ApkZipPatcher() {}
 
-    public static void patch(File inputApk, File outputAlignedApk, PayloadSource payload, ProgressListener progress)
+    public static PatchReport patch(File inputApk, File outputAlignedApk, PayloadSource payload, ProgressListener progress)
             throws IOException {
         try (RandomAccessFile rafIn = new RandomAccessFile(inputApk, "r");
              FileChannel chIn = rafIn.getChannel();
              RandomAccessFile rafOut = new RandomAccessFile(outputAlignedApk, "rw");
              FileChannel chOut = rafOut.getChannel()) {
             rafOut.setLength(0);
-            patch(chIn, chOut, payload, progress);
+            return patch(chIn, chOut, payload, progress);
         }
     }
 
-    public static void patch(FileChannel chIn, FileChannel chOut, PayloadSource payload, ProgressListener progress)
+    public static PatchReport patch(FileChannel chIn, FileChannel chOut, PayloadSource payload, ProgressListener progress)
             throws IOException {
         if (progress != null) progress.onProgress("Leyendo APK original…", 2);
         long[] cdInfo = findEocd(chIn);
         List<Entry> entries = readCdEntries(chIn, cdInfo[0], (int) cdInfo[1]);
 
         int maxDex = 1;
+        Entry maxDexEntry = null;
         Entry manifestEntry = null;
+        Map<String, Entry> entryMap = new HashMap<>(entries.size());
         long totalBytes = 0;
         Pattern dexPat = Pattern.compile("^classes(\\d*)\\.dex$");
         for (Entry e : entries) {
+            entryMap.put(e.name, e);
             Matcher m = dexPat.matcher(e.name);
             if (m.matches()) {
                 String num = m.group(1);
                 int idx = (num == null || num.isEmpty()) ? 1 : Integer.parseInt(num);
-                if (idx > maxDex) maxDex = idx;
+                if (idx >= maxDex) {
+                    maxDex = idx;
+                    maxDexEntry = e;
+                }
             }
             if ("AndroidManifest.xml".equals(e.name)) {
                 manifestEntry = e;
-            } else if (!isOldSig(e.name)) {
+            } else if (!isOldSig(e.name) && !isThirdPartyModFile(e.name)) {
                 totalBytes += Math.max(0, e.csize);
             }
         }
         if (manifestEntry == null) {
             throw new IOException("No se encontró AndroidManifest.xml en el APK");
         }
+
+        // Idempotent re-patching: replace existing Mardestrella DEX slot if present
         String nextDexName = "classes" + (maxDex + 1) + ".dex";
+        if (maxDexEntry != null && maxDexEntry.usize < 8_000_000L) {
+            try {
+                byte[] dexBytes = readEntryBytes(chIn, maxDexEntry);
+                if (containsBytes(dexBytes, MARDESTRELLA_MARKER)) {
+                    nextDexName = maxDexEntry.name;
+                }
+            } catch (Throwable ignored) {}
+        }
 
         List<Entry> outCd = new ArrayList<>(entries.size() + 32);
         ByteBuffer copyBuf = ByteBuffer.allocateDirect(BUF_SIZE);
         long copiedBytes = 0;
         int lastPct = 2;
+        int removedModFiles = 0;
 
         for (Entry e : entries) {
             String name = e.name;
@@ -102,23 +176,27 @@ public final class ApkZipPatcher {
                     || name.startsWith("assets/mardestrella/")) {
                 continue;
             }
+            if (isThirdPartyModFile(name)) {
+                removedModFiles++;
+                continue;
+            }
             Entry out = copyEntryRaw(chIn, chOut, e, copyBuf);
             outCd.add(out);
             copiedBytes += Math.max(0, e.csize);
             if (progress != null && totalBytes > 0) {
-                int pct = 5 + (int) ((copiedBytes * 78L) / totalBytes);
+                int pct = 5 + (int) ((copiedBytes * 76L) / totalBytes);
                 if (pct > lastPct) {
                     lastPct = pct;
-                    progress.onProgress("Empaquetando datos del juego…", Math.min(83, pct));
+                    progress.onProgress("Limpiando mods y empaquetando juego…", Math.min(81, pct));
                 }
             }
         }
 
-        if (progress != null) progress.onProgress("Parcheando manifiesto e inyectando mod…", 85);
+        if (progress != null) progress.onProgress("Parcheando manifiesto e inyectando mod…", 83);
 
         byte[] origManifest = readEntryBytes(chIn, manifestEntry);
-        byte[] patchedManifest = ManifestPatcher.patch(origManifest);
-        outCd.add(writeNewEntry(chOut, "AndroidManifest.xml", patchedManifest, true));
+        ManifestPatcher.Result mRes = ManifestPatcher.patchWithReport(origManifest);
+        outCd.add(writeNewEntry(chOut, "AndroidManifest.xml", mRes.bytes, true));
 
         outCd.add(writeNewEntry(chOut, nextDexName, payload.readBytes("classes5.dex"), true));
         outCd.add(writeNewEntry(chOut, "lib/arm64-v8a/libmardestrella.so", payload.readBytes("libmardestrella.so"), false));
@@ -128,12 +206,76 @@ public final class ApkZipPatcher {
             String fn = assets.get(i);
             byte[] data = payload.readBytes("mardestrella/" + fn);
             String low = fn.toLowerCase(Locale.ROOT);
-            boolean store = low.endsWith(".mp4") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png");
+            boolean store = low.endsWith(".mp4") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".ogg");
             outCd.add(writeNewEntry(chOut, "assets/mardestrella/" + fn, data, !store));
+        }
+
+        // BYO title music extraction (Wwise .wem -> Ogg Vorbis STORED)
+        boolean bgmExtracted = false;
+        String bgmSummary = "no encontrada en el APK";
+        if (progress != null) progress.onProgress("Extrayendo música del título (BYO)…", 86);
+        try {
+            byte[] codebooks = payload.readBytes("packed_codebooks_aoTuV_603.bin");
+            String chosenTitle = null;
+            for (String cand : TITLE_WEM_CANDIDATES) {
+                Entry we = entryMap.get(cand);
+                if (we != null) {
+                    byte[] wem = readEntryBytes(chIn, we);
+                    byte[] ogg = WemToOgg.convert(wem, codebooks);
+                    outCd.add(writeNewEntry(chOut, "assets/mardestrella/bgm_title.ogg", ogg, false));
+                    bgmExtracted = true;
+                    chosenTitle = cand;
+                    bgmSummary = cand.substring(cand.lastIndexOf('/') + 1);
+                    break;
+                }
+            }
+            if (chosenTitle != null && !MOON_WEM_PATH.equals(chosenTitle)) {
+                Entry moon = entryMap.get(MOON_WEM_PATH);
+                if (moon != null) {
+                    try {
+                        byte[] wem = readEntryBytes(chIn, moon);
+                        byte[] ogg = WemToOgg.convert(wem, codebooks);
+                        outCd.add(writeNewEntry(chOut, "assets/mardestrella/bgm_title_moon.ogg", ogg, false));
+                        bgmSummary += " + Luna";
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable t) {
+            bgmSummary = "omitida (" + t.getMessage() + ")";
         }
 
         finalizeZip(chOut, outCd);
         if (progress != null) progress.onProgress("APK alineado (16 KB) listo para firmar…", 89);
+        return new PatchReport(removedModFiles, mRes.totalCleaned(), bgmExtracted, bgmSummary);
+    }
+
+    private static boolean isThirdPartyModFile(String name) {
+        String low = name.toLowerCase(Locale.ROOT);
+        for (String p : MOD_ASSET_PREFIXES) {
+            if (low.startsWith(p)) return true;
+        }
+        for (String p : MOD_LIB_PREFIXES) {
+            if (low.startsWith(p) && low.endsWith(".so")) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsBytes(byte[] haystack, byte[] needle) {
+        if (needle.length == 0 || haystack.length < needle.length) return false;
+        int limit = haystack.length - needle.length;
+        byte first = needle[0];
+        for (int i = 0; i <= limit; i++) {
+            if (haystack[i] != first) continue;
+            boolean ok = true;
+            for (int j = 1; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (ok) return true;
+        }
+        return false;
     }
 
     private static boolean isOldSig(String name) {
@@ -169,7 +311,6 @@ public final class ApkZipPatcher {
             bb.putLong(usize);
             bb.putLong(csize);
         }
-        // Remaining bytes are zero-initialized (safe 16KB/4B padding matching zipalign)
         return bb.array();
     }
 
@@ -186,7 +327,7 @@ public final class ApkZipPatcher {
         long srcDataOff = e.lfhOff + 30L + fnLen + exLen;
 
         long newOff = chOut.position();
-        int outFlags = e.flags & ~0x0008; // clear data descriptor bit
+        int outFlags = e.flags & ~0x0008;
         boolean needZ64 = e.csize >= U32_MAX || e.usize >= U32_MAX || newOff >= U32_MAX;
         int outVer = Math.max(e.verNeed, needZ64 ? 45 : 20);
         int align = alignmentFor(e.name, e.method);
@@ -319,8 +460,8 @@ public final class ApkZipPatcher {
             bb.putInt(zU ? -1 : (int) e.usize);
             bb.putShort((short) e.nameRaw.length);
             bb.putShort((short) exLen);
-            bb.putShort((short) 0); // comment len
-            bb.putShort((short) 0); // disk
+            bb.putShort((short) 0);
+            bb.putShort((short) 0);
             bb.putShort((short) e.iattr);
             bb.putInt(e.eattr);
             bb.putInt(zO ? -1 : (int) e.lfhOff);

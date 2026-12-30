@@ -19,9 +19,14 @@ constexpr std::size_t kMaxTrampolineInsns = 48; // generous room for relocations
 constexpr std::size_t kTrampolineSlotBytes = kMaxTrampolineInsns * 4;
 constexpr std::size_t kPoolSize = 64 * 1024; // ~340 slots
 
+std::mutex g_hook_mutex;
 std::mutex g_pool_mutex;
 uint8_t* g_pool = nullptr;
 std::size_t g_pool_used = 0;
+
+bool IsRetInsn(uint32_t insn) {
+    return (insn & 0xFFFFFC1Fu) == 0xD65F0000u || insn == 0xD65F0BFFu || insn == 0xD65F0FFFu;
+}
 
 int64_t SignExtend(uint64_t val, unsigned bits) {
     const uint64_t shift = 64u - bits;
@@ -45,11 +50,10 @@ uint8_t* AllocTrampoline() {
     return slot;
 }
 
-bool MakeWritable(void* addr, std::size_t len, bool exec) {
+bool SetPageProt(void* addr, std::size_t len, int prot) {
     const long page = sysconf(_SC_PAGESIZE);
     const uintptr_t start = reinterpret_cast<uintptr_t>(addr) & ~(static_cast<uintptr_t>(page) - 1);
     const uintptr_t end = (reinterpret_cast<uintptr_t>(addr) + len + page - 1) & ~(static_cast<uintptr_t>(page) - 1);
-    const int prot = PROT_READ | PROT_WRITE | (exec ? PROT_EXEC : 0);
     return mprotect(reinterpret_cast<void*>(start), end - start, prot) == 0;
 }
 
@@ -205,13 +209,22 @@ bool A64HookFunction(void* symbol, void* replace, void** result) {
         return false;
     }
 
+    std::lock_guard<std::mutex> hookLock(g_hook_mutex);
+    const uint32_t* src = reinterpret_cast<const uint32_t*>(symbol);
+    // Avoid overwriting short 4/8/12-byte functions into the adjacent function body
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (IsRetInsn(src[i])) {
+            LOGE("Target %p is too short to hook safely (RET 0x%08x at +%zu)", symbol, src[i], i * 4);
+            return false;
+        }
+    }
+
     // Check if trampoline is needed
     uint8_t* trampoline = nullptr;
     if (result) {
         trampoline = AllocTrampoline();
         if (!trampoline) return false;
         uint32_t* out = reinterpret_cast<uint32_t*>(trampoline);
-        const uint32_t* src = reinterpret_cast<const uint32_t*>(symbol);
         for (std::size_t i = 0; i < kHookInsns; ++i) {
             const uint64_t pc = static_cast<uint64_t>(addr + i * 4);
             if (!RelocateInstruction(src[i], pc, out)) {
@@ -228,13 +241,14 @@ bool A64HookFunction(void* symbol, void* replace, void** result) {
         *result = trampoline;
     }
 
-    if (!MakeWritable(symbol, kHookBytes, true)) {
-        LOGE("mprotect failed for %p", symbol);
+    if (!SetPageProt(symbol, kHookBytes, PROT_READ | PROT_WRITE | PROT_EXEC)) {
+        LOGE("mprotect RWX failed for %p", symbol);
         return false;
     }
 
     uint32_t* target = reinterpret_cast<uint32_t*>(symbol);
     EmitAbsJump(target, reinterpret_cast<uint64_t>(reinterpret_cast<uintptr_t>(replace)));
     __builtin___clear_cache(reinterpret_cast<char*>(symbol), reinterpret_cast<char*>(symbol) + kHookBytes);
+    SetPageProt(symbol, kHookBytes, PROT_READ | PROT_EXEC);
     return true;
 }

@@ -1,7 +1,9 @@
 package es.kbretro.mardestrella;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,17 +21,28 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.unity3d.player.UnityPlayerActivity;
+import com.unity3d.player.IUnityPlayerLifecycleEvents;
+import com.unity3d.player.UnityPlayer;
 
-/** Activity de juego: carga libmardestrella.so, muestra contador de FPS / botón ⚙ y Menú Rápido en partida. */
-public class JuegoActivity extends UnityPlayerActivity {
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+
+/** Activity de juego: aloja UnityPlayer directamente (evita wrappers Dex2C/APKVision), carga libmardestrella.so y muestra el Menú Rápido. */
+public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEvents {
     private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles" };
+
+    protected UnityPlayer mUnityPlayer;
 
     private FrameLayout overlayMenu;
     private LinearLayout pestanasMenu, filasMenu;
@@ -75,18 +88,136 @@ public class JuegoActivity extends UnityPlayerActivity {
 
     interface Valor { int leer(); void poner(int v); }
 
+    protected String updateUnityCommandLineArguments(String cmdLine) {
+        return cmdLine;
+    }
+
+    private void registrarError(String stage, Throwable t) {
+        try {
+            File out = new File(Ajustes.carpetaDatos(this), "mardestrella_last_error.txt");
+            StringWriter sw = new StringWriter();
+            PrintWriter pw = new PrintWriter(sw);
+            pw.println("[" + stage + "] Mardestrella v" + Ajustes.VERSION);
+            if (t != null) t.printStackTrace(pw);
+            pw.flush();
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void mostrarPantallaError(String stage, Throwable t) {
+        registrarError(stage, t);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Estilo.FONDO);
+        root.setPadding(Estilo.dp(this, 28), Estilo.dp(this, 24), Estilo.dp(this, 28), Estilo.dp(this, 24));
+
+        TextView title = Estilo.texto(this, "No se pudo iniciar el juego", 18, Estilo.AMBAR, true);
+        title.setGravity(Gravity.CENTER);
+        root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        StringWriter sw = new StringWriter();
+        sw.append("Fase: ").append(stage).append('\n');
+        if (t != null) {
+            sw.append(t.getClass().getName());
+            if (t.getMessage() != null) sw.append(": ").append(t.getMessage());
+            sw.append('\n').append('\n');
+            t.printStackTrace(new PrintWriter(sw));
+        }
+        ScrollView sv = new ScrollView(this);
+        TextView msg = Estilo.texto(this, sw.toString(), 11f, Estilo.TEXTO, false);
+        msg.setPadding(Estilo.dp(this, 12), Estilo.dp(this, 10), Estilo.dp(this, 12), Estilo.dp(this, 10));
+        msg.setBackground(Estilo.redondeado(Color.argb(180, 14, 22, 42), Estilo.dp(this, 8), Estilo.CIAN, 1));
+        sv.addView(msg);
+        LinearLayout.LayoutParams lps = new LinearLayout.LayoutParams(-1, 0, 1f);
+        lps.topMargin = Estilo.dp(this, 12);
+        lps.bottomMargin = Estilo.dp(this, 12);
+        root.addView(sv, lps);
+
+        Button back = Estilo.boton(this, Idioma.t(this, "⌂  Volver al Launcher"), true);
+        back.setOnClickListener(v -> {
+            Intent i = new Intent(this, LanzadorActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            i.putExtra("desde_juego", true);
+            startActivity(i);
+            finish();
+        });
+        root.addView(back, new LinearLayout.LayoutParams(-2, -2));
+        setContentView(root);
+        Estilo.pantallaCompleta(this);
+    }
+
     @Override protected void onCreate(Bundle savedInstanceState) {
-        Ajustes.sincronizarIni(this);
-        MardestrellaBridge.init(this);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+
+        Ajustes.sincronizarIni(this);
+        try {
+            MardestrellaBridge.init(this);
+        } catch (Throwable t) {
+            registrarError("MardestrellaBridge.init", t);
+        }
+
+        try {
+            Intent intent = getIntent();
+            if (intent != null) {
+                String cmdLine = updateUnityCommandLineArguments(intent.getStringExtra("unity"));
+                intent.putExtra("unity", cmdLine);
+            }
+            mUnityPlayer = new UnityPlayer(this, this);
+            setContentView(mUnityPlayer);
+            mUnityPlayer.requestFocus();
+        } catch (Throwable t) {
+            mostrarPantallaError("UnityPlayer.<init>", t);
+            return;
+        }
+
         Estilo.pantallaCompleta(this);
         construirOverlays();
         actualizarHudAuxiliar();
     }
 
+    @Override public void onUnityPlayerUnloaded() {
+        moveTaskToBack(true);
+    }
+
+    @Override public void onUnityPlayerQuitted() {
+        finish();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        setIntent(intent);
+        if (mUnityPlayer != null) mUnityPlayer.newIntent(intent);
+    }
+
+    @Override protected void onDestroy() {
+        fpsLoopActivo = false;
+        if (mUnityPlayer != null) mUnityPlayer.destroy();
+        super.onDestroy();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (mUnityPlayer != null) mUnityPlayer.onStop();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (mUnityPlayer != null) mUnityPlayer.onStart();
+    }
+
+    @Override protected void onPause() {
+        fpsLoopActivo = false;
+        super.onPause();
+        if (mUnityPlayer != null) mUnityPlayer.onPause();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         Estilo.pantallaCompleta(this);
+        if (mUnityPlayer != null) mUnityPlayer.onResume();
         MardestrellaBridge.apply(this);
         actualizarHudAuxiliar();
         if (menuAbierto && mUnityPlayer != null) {
@@ -94,9 +225,27 @@ public class JuegoActivity extends UnityPlayerActivity {
         }
     }
 
-    @Override protected void onPause() {
-        fpsLoopActivo = false;
-        super.onPause();
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (mUnityPlayer != null) mUnityPlayer.lowMemory();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL && mUnityPlayer != null) {
+            mUnityPlayer.lowMemory();
+        }
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (mUnityPlayer != null) mUnityPlayer.configurationChanged(newConfig);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) Estilo.pantallaCompleta(this);
+        if (mUnityPlayer != null) mUnityPlayer.windowFocusChanged(hasFocus);
     }
 
     private void construirOverlays() {
@@ -463,7 +612,25 @@ public class JuegoActivity extends UnityPlayerActivity {
             }
             return super.dispatchKeyEvent(event);
         }
+        if (event.getAction() == KeyEvent.ACTION_MULTIPLE && mUnityPlayer != null) {
+            return mUnityPlayer.injectEvent(event);
+        }
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (!menuAbierto && mUnityPlayer != null) return mUnityPlayer.onKeyUp(keyCode, event);
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (!menuAbierto && mUnityPlayer != null) return mUnityPlayer.onKeyDown(keyCode, event);
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!menuAbierto && mUnityPlayer != null) return mUnityPlayer.onTouchEvent(event);
+        return super.onTouchEvent(event);
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
@@ -482,6 +649,7 @@ public class JuegoActivity extends UnityPlayerActivity {
             }
             return true;
         }
+        if (!menuAbierto && mUnityPlayer != null) return mUnityPlayer.onGenericMotionEvent(event);
         return super.onGenericMotionEvent(event);
     }
 

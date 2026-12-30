@@ -55,9 +55,12 @@ final class Idioma {
         EN.put("Música del lanzador", "Launcher music");
         EN.put("🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)", "🎵  Choose launcher music (.mp3 / .ogg / .wav)");
         EN.put("✕  Quitar música personalizada", "✕  Clear custom music");
+        EN.put("✕  Volver a la música del juego", "✕  Restore game music");
         EN.put("Música: desactivada", "Music: off");
+        EN.put("Música: sin pista disponible", "Music: no track available");
         EN.put("Música: sin pista seleccionada", "Music: no track selected");
         EN.put("Música: reproduciendo pista personalizada", "Music: playing custom track");
+        EN.put("Música: tema de Sea of Stars (del APK)", "Music: Sea of Stars theme (from APK)");
 
         // Opciones - Imagen
         EN.put("Relación de aspecto", "Aspect ratio");
@@ -75,7 +78,7 @@ final class Idioma {
         EN.put("Oculta los botones en pantalla para consolas portátiles con mando físico.", "Hides on-screen buttons for handhelds with physical controls.");
 
         // Créditos
-        EN.put("Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix) y a @Juanmote", "Special thanks to TLin-Y (SeaOfStars_ARFix) and @Juanmote");
+        EN.put("Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix)", "Special thanks to TLin-Y (SeaOfStars_ARFix)");
         EN.put("Mod fan no oficial (BYO).\nTodos los derechos pertenecen a Sabotage Studio y Playdigious.\nEste repositorio no incluye ningún archivo ni asset con copyright del juego.", "Unofficial fan mod (BYO).\nAll rights belong to Sabotage Studio and Playdigious.\nThis repository contains no copyrighted game files or assets.");
 
         // Backup

@@ -153,10 +153,10 @@ public class PatcherActivity extends Activity {
         }
         panel.setPadding(dp(cuad ? 26 : 30), dp(cuad ? 22 : 24), dp(cuad ? 26 : 30), dp(cuad ? 20 : 22));
 
-        // Header con icono + título
+        // Header con icono + título (centrado)
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setGravity(Gravity.CENTER);
 
         Bitmap ic = assetBmp("icono_jugar.png");
         if (ic != null) {
@@ -170,26 +170,31 @@ public class PatcherActivity extends Activity {
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        TextView h1 = makeText("MARDESTRELLA PATCHER v1.0.0", 17.5f, GOLD, true);
+        titles.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView h1 = makeText("MARDESTRELLA PATCHER v1.0.1", 17.5f, GOLD, true);
+        h1.setGravity(Gravity.CENTER);
         h1.setShadowLayer(6, 0, 1, Color.BLACK);
-        titles.addView(h1);
-        titles.addView(makeText("Sea of Stars · 4:3 Real + Lanzador + Menú Rápido (BYO)", 11.5f, CYAN, false));
-        header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
-        panel.addView(header);
+        titles.addView(h1, new LinearLayout.LayoutParams(-2, -2));
+        TextView sub = makeText("Sea of Stars · 4:3 Real + Lanzador + Menú Rápido (BYO)", 11.5f, CYAN, false);
+        sub.setGravity(Gravity.CENTER);
+        titles.addView(sub, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(titles, new LinearLayout.LayoutParams(-2, -2));
+        panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
         body.setPadding(dp(2), dp(10), dp(2), dp(4));
         scroll.addView(body);
         panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         txtEstado = makeText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", 13f, TEXT, true);
         txtEstado.setGravity(Gravity.CENTER);
-        body.addView(txtEstado);
+        body.addView(txtEstado, new LinearLayout.LayoutParams(-1, -2));
 
-        txtDetalle = makeText("Al finalizar podrás instalar el APK generado desde aquí. Si ya tienes la versión original de Playdigious instalada, desinstálala antes si Android avisa de firma distinta.", 11f, MUTED, false);
+        txtDetalle = makeText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", 11f, MUTED, false);
         txtDetalle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, -2);
         lpd.topMargin = dp(4);
@@ -282,7 +287,12 @@ public class PatcherActivity extends Activity {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         b.setTextColor(accent ? Color.rgb(16, 22, 38) : TEXT);
-        b.setPadding(dp(16), dp(9), dp(16), dp(9));
+        b.setGravity(Gravity.CENTER);
+        b.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        b.setIncludeFontPadding(false);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(16), dp(10), dp(16), dp(10));
         if (accent) {
             GradientDrawable g = new GradientDrawable();
             g.setColor(GOLD);
@@ -418,7 +428,7 @@ public class PatcherActivity extends Activity {
                     }
                 };
 
-                ApkZipPatcher.patch(inputFile, tmpAligned, payload, (stage, pct) -> updateUi(stage, pct));
+                ApkZipPatcher.PatchReport report = ApkZipPatcher.patch(inputFile, tmpAligned, payload, (stage, pct) -> updateUi(stage, pct));
                 if (tmpIn.exists()) tmpIn.delete();
 
                 updateUi("Firmando APK (esquema v2/v3)…", 92);
@@ -426,6 +436,21 @@ public class PatcherActivity extends Activity {
                 ApkSignerRunner.sign(tmpAligned, outSigned, p12);
                 tmpAligned.delete();
 
+                final StringBuilder det = new StringBuilder();
+                int totalMods = report.removedModFiles + report.removedManifestMods;
+                if (totalMods > 0) {
+                    det.append("Mods de terceros eliminados: ").append(totalMods).append(" (")
+                            .append(report.removedModFiles).append(" archivos, ")
+                            .append(report.removedManifestMods).append(" manifiesto). ");
+                } else {
+                    det.append("APK limpio (sin mods de terceros detectados). ");
+                }
+                if (report.bgmExtracted) {
+                    det.append("Música del lanzador extraída: ").append(report.bgmSummary).append('.');
+                } else {
+                    det.append("Música del título: ").append(report.bgmSummary).append('.');
+                }
+                ui.post(() -> txtDetalle.setText(det.toString()));
                 updateUi("¡Listo! APK parcheado y firmado correctamente.", 100);
             } catch (Throwable t) {
                 tmpIn.delete();
@@ -478,7 +503,7 @@ public class PatcherActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/vnd.android.package-archive");
-        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v1.0.0.apk");
+        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v1.0.1.apk");
         startActivityForResult(i, REQ_EXPORT_APK);
     }
 

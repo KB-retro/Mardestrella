@@ -1,6 +1,7 @@
 package es.kbretro.mardestrella;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
@@ -13,9 +14,14 @@ import android.util.Log;
 
 import java.nio.ByteBuffer;
 
-/** Reproductor continuo de música del lanzador (AudioTrack PCM con respaldo MediaPlayer). */
+/** Reproductor continuo de música del lanzador (usa el tema del título extraído del APK por defecto, o pista personalizada). */
 final class MusicaLanzador {
     private static final String TAG = "MardestrellaBGM";
+    private static final String[] DEFAULT_ASSETS = {
+        Estilo.ASSETS_DIR + "bgm_title.ogg",
+        Estilo.ASSETS_DIR + "bgm_title_moon.ogg",
+    };
+
     private static MediaPlayer player;
     private static Thread pcmThread;
     private static volatile boolean pcmStop;
@@ -23,25 +29,52 @@ final class MusicaLanzador {
 
     private MusicaLanzador() {}
 
+    private static String encontrarAssetJuego(Context c) {
+        for (String path : DEFAULT_ASSETS) {
+            try (AssetFileDescriptor afd = c.getAssets().openFd(path)) {
+                if (afd.getLength() > 0) return path;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
     static synchronized void entrar(Context c) {
         if (c == null || !Ajustes.musicaLanzador(c)) {
             parar();
             return;
         }
-        String uriStr = Ajustes.bsoUri(c);
-        if (uriStr == null || uriStr.isEmpty()) {
-            parar();
-            return;
+        final Context app = c.getApplicationContext();
+        String uriStr = Ajustes.bsoUri(app);
+        String key;
+        Uri uri = null;
+        String assetPath = null;
+
+        if (uriStr != null && !uriStr.isEmpty()) {
+            key = "uri:" + uriStr;
+            uri = Uri.parse(uriStr);
+        } else {
+            assetPath = encontrarAssetJuego(app);
+            if (assetPath == null) {
+                parar();
+                return;
+            }
+            key = "asset:" + assetPath;
         }
-        if (uriStr.equals(pistaActual) && (pcmThread != null && pcmThread.isAlive() || (player != null && player.isPlaying()))) {
+
+        if (key.equals(pistaActual) && ((pcmThread != null && pcmThread.isAlive()) || (player != null && player.isPlaying()))) {
             return;
         }
         parar();
-        pistaActual = uriStr;
-        final Context app = c.getApplicationContext();
-        final Uri uri = Uri.parse(uriStr);
-        if (!iniciarPcm(app, uri)) {
-            iniciarMediaPlayer(app, uri);
+        pistaActual = key;
+
+        if (uri != null) {
+            if (!iniciarPcm(app, uri, null)) {
+                iniciarMediaPlayer(app, uri, null);
+            }
+        } else {
+            if (!iniciarPcm(app, null, assetPath)) {
+                iniciarMediaPlayer(app, null, assetPath);
+            }
         }
     }
 
@@ -70,14 +103,26 @@ final class MusicaLanzador {
     static String estado(Context c) {
         if (!Ajustes.musicaLanzador(c)) return Idioma.t(c, "Música: desactivada");
         String uriStr = Ajustes.bsoUri(c);
-        if (uriStr == null || uriStr.isEmpty()) return Idioma.t(c, "Música: sin pista seleccionada");
-        return Idioma.t(c, "Música: reproduciendo pista personalizada");
+        if (uriStr != null && !uriStr.isEmpty()) return Idioma.t(c, "Música: reproduciendo pista personalizada");
+        if (encontrarAssetJuego(c) != null) return Idioma.t(c, "Música: tema de Sea of Stars (del APK)");
+        return Idioma.t(c, "Música: sin pista disponible");
     }
 
-    private static boolean iniciarPcm(Context c, Uri uri) {
+    private static void setDataSource(MediaExtractor ex, Context c, Uri uri, String assetPath) throws Exception {
+        if (uri != null) {
+            ex.setDataSource(c, uri, null);
+        } else {
+            try (AssetFileDescriptor afd = c.getAssets().openFd(assetPath)) {
+                ex.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            }
+        }
+    }
+
+    private static boolean iniciarPcm(Context c, Uri uri, String assetPath) {
+        MediaExtractor probe = null;
         try {
-            final MediaExtractor probe = new MediaExtractor();
-            probe.setDataSource(c, uri, null);
+            probe = new MediaExtractor();
+            setDataSource(probe, c, uri, assetPath);
             int track = -1;
             MediaFormat fmt = null;
             for (int i = 0; i < probe.getTrackCount(); i++) {
@@ -90,27 +135,29 @@ final class MusicaLanzador {
                 }
             }
             probe.release();
+            probe = null;
             if (track < 0 || fmt == null) return false;
 
             pcmStop = false;
             final int audioTrackIdx = track;
-            pcmThread = new Thread(() -> buclePcm(c, uri, audioTrackIdx), "MardestrellaBGM");
+            pcmThread = new Thread(() -> buclePcm(c, uri, assetPath, audioTrackIdx), "MardestrellaBGM");
             pcmThread.setDaemon(true);
             pcmThread.start();
             return true;
         } catch (Throwable t) {
+            if (probe != null) try { probe.release(); } catch (Throwable ignored) {}
             Log.w(TAG, "AudioTrack PCM fallback a MediaPlayer: " + t.getMessage());
             return false;
         }
     }
 
-    private static void buclePcm(Context c, Uri uri, int trackIdx) {
+    private static void buclePcm(Context c, Uri uri, String assetPath, int trackIdx) {
         MediaExtractor ex = null;
         MediaCodec codec = null;
         AudioTrack at = null;
         try {
             ex = new MediaExtractor();
-            ex.setDataSource(c, uri, null);
+            setDataSource(ex, c, uri, assetPath);
             ex.selectTrack(trackIdx);
             MediaFormat fmt = ex.getTrackFormat(trackIdx);
             String mime = fmt.getString(MediaFormat.KEY_MIME);
@@ -185,10 +232,16 @@ final class MusicaLanzador {
         }
     }
 
-    private static void iniciarMediaPlayer(Context c, Uri uri) {
+    private static void iniciarMediaPlayer(Context c, Uri uri, String assetPath) {
         try {
             player = new MediaPlayer();
-            player.setDataSource(c, uri);
+            if (uri != null) {
+                player.setDataSource(c, uri);
+            } else {
+                try (AssetFileDescriptor afd = c.getAssets().openFd(assetPath)) {
+                    player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                }
+            }
             player.setLooping(true);
             player.setVolume(0.55f, 0.55f);
             player.setOnPreparedListener(MediaPlayer::start);

@@ -33,6 +33,7 @@ struct Exports {
     int32_t (*string_length)(String* str) = nullptr;
     const uint16_t* (*string_chars)(String* str) = nullptr;
     void* (*thread_attach)(Domain* domain) = nullptr;
+    void (*thread_detach)(void* thread) = nullptr;
 };
 
 inline Exports g{};
@@ -53,6 +54,7 @@ inline bool Load(void* handle) {
     g.string_length = reinterpret_cast<decltype(g.string_length)>(sym("il2cpp_string_length"));
     g.string_chars = reinterpret_cast<decltype(g.string_chars)>(sym("il2cpp_string_chars"));
     g.thread_attach = reinterpret_cast<decltype(g.thread_attach)>(sym("il2cpp_thread_attach"));
+    g.thread_detach = reinterpret_cast<decltype(g.thread_detach)>(sym("il2cpp_thread_detach"));
 
     return g.domain_get && g.domain_get_assemblies && g.assembly_get_image &&
            g.class_from_name && g.class_get_method_from_name &&
