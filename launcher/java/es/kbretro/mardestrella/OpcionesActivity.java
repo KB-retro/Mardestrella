@@ -1,0 +1,456 @@
+package es.kbretro.mardestrella;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** Pantalla de opciones siguiendo el orden y patrones de País Coronario. */
+public class OpcionesActivity extends Activity {
+    static final String SECCION = "seccion";
+    static final int SEC_JUEGO = 0;
+    static final int SEC_SISTEMA = 1;
+    static final int SEC_IMAGEN = 2;
+    static final int SEC_CONTROLES = 3;
+    static final int SEC_CREDITOS = 4;
+
+    private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles", "Créditos" };
+    private static final int REQ_PICK_BGM = 4102;
+
+    private int seccion = 0;
+    private LinearLayout pestanas, filas;
+    private Estilo.SmoothScrollView desplazar;
+    private View btnVolver;
+    private TextView aviso, ayuda, notaBso;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable ocultarAviso = () -> {
+        if (aviso != null) {
+            aviso.animate().alpha(0f).setDuration(200)
+                    .withEndAction(() -> aviso.setVisibility(View.GONE)).start();
+        }
+    };
+
+    interface Valor { int leer(); void poner(int v); }
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        seccion = getIntent().getIntExtra(SECCION, 0);
+
+        FrameLayout raiz = new FrameLayout(this);
+        raiz.setBackgroundColor(Estilo.FONDO);
+
+        ImageView fondo = new ImageView(this);
+        fondo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap bg = Estilo.fondoPantalla(this);
+        if (bg != null) fondo.setImageBitmap(bg);
+        fondo.setAlpha(0.38f);
+        raiz.addView(fondo, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Estilo.panel(this));
+        boolean esCuad = Estilo.esPantallaCuadrada(this);
+        panel.setPadding(Estilo.dp(this, esCuad ? 20 : 24), Estilo.dp(this, esCuad ? 18 : 20),
+                Estilo.dp(this, esCuad ? 20 : 24), Estilo.dp(this, esCuad ? 16 : 18));
+
+        LinearLayout cabecera = new LinearLayout(this);
+        cabecera.setOrientation(LinearLayout.HORIZONTAL);
+        cabecera.setGravity(Gravity.CENTER_VERTICAL);
+        cabecera.setClipChildren(false);
+        cabecera.setClipToPadding(false);
+
+        btnVolver = Estilo.botonVolver(this, this::finish);
+        LinearLayout.LayoutParams lpBack = new LinearLayout.LayoutParams(Estilo.dp(this, 42), Estilo.dp(this, 34));
+        lpBack.rightMargin = Estilo.dp(this, 6);
+        cabecera.addView(btnVolver, lpBack);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsv.setFillViewport(true);
+        hsv.setFocusable(false);
+        hsv.setClipChildren(false);
+        hsv.setClipToPadding(false);
+
+        pestanas = new LinearLayout(this);
+        pestanas.setGravity(Gravity.CENTER_HORIZONTAL);
+        pestanas.setClipChildren(false);
+        pestanas.setClipToPadding(false);
+        pestanas.setPadding(0, Estilo.dp(this, 4), 0, Estilo.dp(this, 4));
+        hsv.addView(pestanas, new FrameLayout.LayoutParams(-2, -2));
+        cabecera.addView(hsv, new LinearLayout.LayoutParams(0, -2, 1f));
+        panel.addView(cabecera, new LinearLayout.LayoutParams(-1, -2));
+
+        desplazar = new Estilo.SmoothScrollView(this);
+        filas = new LinearLayout(this);
+        filas.setOrientation(LinearLayout.VERTICAL);
+        int fp = Estilo.dp(this, 6);
+        filas.setPadding(fp, Estilo.dp(this, 4), fp, Estilo.dp(this, 4));
+        desplazar.addView(filas);
+
+        LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, 0, 1f);
+        lpd.topMargin = Estilo.dp(this, 6);
+        lpd.bottomMargin = Estilo.dp(this, 6);
+        panel.addView(desplazar, lpd);
+
+        aviso = Estilo.avisoBanner(this, "");
+        aviso.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lpa = new LinearLayout.LayoutParams(-1, -2);
+        lpa.bottomMargin = Estilo.dp(this, 6);
+        panel.addView(aviso, lpa);
+
+        ayuda = Estilo.texto(this, Idioma.t(this, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver"), 12, Estilo.TEXTO, false);
+        ayuda.setGravity(Gravity.CENTER);
+        ayuda.setBackground(Estilo.barra(this));
+        ayuda.setPadding(Estilo.dp(this, 18), Estilo.dp(this, 7), Estilo.dp(this, 18), Estilo.dp(this, 7));
+        panel.addView(ayuda, new LinearLayout.LayoutParams(-1, -2));
+
+        int[] sz = Estilo.tamanoPanel(this, false);
+        raiz.addView(panel, new FrameLayout.LayoutParams(sz[0], sz[1], Gravity.CENTER));
+        setContentView(raiz);
+        Estilo.pantallaCompleta(this);
+        mostrar();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Estilo.pantallaCompleta(this);
+        MusicaLanzador.entrar(this);
+    }
+
+    private void actualizarBtnVolver() {
+        if (btnVolver != null) {
+            btnVolver.setVisibility(Estilo.mostrarVolverTactil(this) ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void mostrarAviso(String msg) {
+        if (aviso == null) return;
+        uiHandler.removeCallbacks(ocultarAviso);
+        aviso.setText(msg);
+        aviso.animate().cancel();
+        aviso.setAlpha(0f);
+        aviso.setVisibility(View.VISIBLE);
+        aviso.animate().alpha(1f).setDuration(180).start();
+        uiHandler.postDelayed(ocultarAviso, 4500L);
+    }
+
+    private void mostrar() {
+        actualizarBtnVolver();
+        uiHandler.removeCallbacks(ocultarAviso);
+        if (aviso != null) aviso.setVisibility(View.GONE);
+        notaBso = null;
+        desplazar.cancelarAnim();
+        desplazar.scrollTo(0, 0);
+        ayuda.setText(Idioma.t(this, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver"));
+
+        boolean esCuad = Estilo.esPantallaCuadrada(this);
+        pestanas.removeAllViews();
+        for (int i = 0; i < SECCIONES.length; i++) {
+            final int n = i;
+            TextView t = Estilo.texto(this, Idioma.t(this, SECCIONES[i]), esCuad ? 11.4f : 13.0f,
+                    i == seccion ? Estilo.AMBAR : Estilo.TENUE, true);
+            t.setShadowLayer(4, 0, 1, Color.argb(200, 0, 0, 0));
+            t.setPadding(Estilo.dp(this, esCuad ? 9 : 15), Estilo.dp(this, 8), Estilo.dp(this, esCuad ? 9 : 15), Estilo.dp(this, 8));
+            t.setBackground(Estilo.pestana(this, i == seccion));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
+            t.setOnClickListener(v -> { seccion = n; mostrar(); });
+            Estilo.foco(t, 8, null);
+            pestanas.addView(t, tp);
+        }
+
+        filas.removeAllViews();
+        final Context c = this;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int sw = Math.max(dm.widthPixels, dm.heightPixels);
+        int sh = Math.min(dm.widthPixels, dm.heightPixels);
+
+        switch (seccion) {
+            case SEC_JUEGO: {
+                botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> {
+                    MusicaLanzador.parar();
+                    startActivity(new Intent(this, JuegoActivity.class));
+                    finish();
+                });
+                botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
+                        () -> startActivity(new Intent(this, BackupActivity.class)));
+                nota("Mardestrella v" + Ajustes.VERSION + "  ·  " + Ajustes.resumenResolucion(c, sw, sh));
+                break;
+            }
+
+            case SEC_SISTEMA: {
+                fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
+                    public int leer() { return Ajustes.language(c); }
+                    public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
+                });
+                fila(Idioma.t(c, "Contador de FPS"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Música del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.musicaLanzador(c) ? 1 : 0; }
+                    public void poner(int v) {
+                        Ajustes.setMusicaLanzador(c, v == 1);
+                        MusicaLanzador.actualizar(c);
+                        if (notaBso != null) notaBso.setText(MusicaLanzador.estado(c));
+                    }
+                });
+                botonAccion(Idioma.t(c, "🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)"), false, () -> {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("audio/*");
+                    startActivityForResult(i, REQ_PICK_BGM);
+                });
+                if (!Ajustes.bsoUri(c).isEmpty()) {
+                    botonAccion(Idioma.t(c, "✕  Quitar música personalizada"), false, () -> {
+                        Ajustes.setBsoUri(c, "");
+                        MusicaLanzador.parar();
+                        mostrar();
+                    });
+                }
+                notaBso = nota(MusicaLanzador.estado(c));
+                break;
+            }
+
+            case SEC_IMAGEN: {
+                final TextView[] resPreview = new TextView[1];
+                fila(Idioma.t(c, "Relación de aspecto"),
+                        Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2"),
+                        new Valor() {
+                            public int leer() { return Ajustes.aspectMode(c); }
+                            public void poner(int v) {
+                                Ajustes.setAspectMode(c, v);
+                                if (resPreview[0] != null) resPreview[0].setText(Ajustes.resumenResolucion(c, sw, sh));
+                            }
+                        });
+                fila(Idioma.t(c, "Zoom / FOV"), Ajustes.FOV_LABELS, new Valor() {
+                    public int leer() { return Ajustes.fovIndex(c); }
+                    public void poner(int v) {
+                        Ajustes.setFovIndex(c, v);
+                        if (resPreview[0] != null) resPreview[0].setText(Ajustes.resumenResolucion(c, sw, sh));
+                    }
+                });
+                fila(Idioma.t(c, "Barras de cinemática"), Idioma.ta(c, "Mostrar", "Ocultar"), new Valor() {
+                    public int leer() { return Ajustes.hideCutsceneBars(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setHideCutsceneBars(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Ignorar Safe Area"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.ignoreSafeArea(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setIgnoreSafeArea(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Escalado Pixel-Perfect"), Idioma.ta(c, "Nítido", "Estirar"), new Valor() {
+                    public int leer() { return Ajustes.pixelStretch(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setPixelStretch(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Frecuencia objetivo"), new String[] { "30 FPS", "60 FPS", "120 FPS" }, new Valor() {
+                    public int leer() {
+                        int cur = Ajustes.targetFps(c);
+                        return cur == 30 ? 0 : (cur == 120 ? 2 : 1);
+                    }
+                    public void poner(int v) { Ajustes.setTargetFps(c, Ajustes.FPS_VALS[v]); }
+                });
+                resPreview[0] = nota(Ajustes.resumenResolucion(c, sw, sh) + "  ·  " + Idioma.t(c, "Los cambios se aplican al instante dentro del juego."));
+                break;
+            }
+
+            case SEC_CONTROLES: {
+                fila(Idioma.t(c, "Controles táctiles"), Idioma.ta(c, "Auto", "Siempre", "Desactivados"), new Valor() {
+                    public int leer() { return Ajustes.touchMode(c); }
+                    public void poner(int v) { Ajustes.setTouchMode(c, v); actualizarBtnVolver(); }
+                });
+                fila(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
+                    public void poner(int v) {
+                        Ajustes.setVibracion(c, v == 1);
+                        if (v == 1) JuegoActivity.probarVibracion(c);
+                    }
+                });
+                botonAccion(Idioma.t(c, "📳  Probar vibración"), false, () -> {
+                    JuegoActivity.probarVibracion(c);
+                    mostrarAviso(JuegoActivity.diagnosticarVibracion(c));
+                });
+                nota(Idioma.t(c, "Oculta los botones en pantalla para consolas portátiles con mando físico.") + "\n" + JuegoActivity.diagnosticarVibracion(c));
+                break;
+            }
+
+            default: {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                box.setGravity(Gravity.CENTER_HORIZONTAL);
+                box.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 10), Estilo.dp(this, 16), Estilo.dp(this, 10));
+
+                TextView titulo = Estilo.texto(this, "MARDESTRELLA v" + Ajustes.VERSION, 17, Estilo.AMBAR, true);
+                titulo.setShadowLayer(6, 0, 0, Estilo.CARMESI);
+                titulo.setGravity(Gravity.CENTER);
+                box.addView(titulo);
+
+                TextView orig = Estilo.texto(this, "Sea of Stars — Sabotage Studio · Playdigious (Android)", 12.5f, Estilo.TEXTO, false);
+                orig.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams lpo = new LinearLayout.LayoutParams(-1, -2);
+                lpo.topMargin = Estilo.dp(this, 4);
+                box.addView(orig, lpo);
+
+                Bitmap logo = Estilo.cargarAsset(this, "logo_cerebrosolido.png");
+                if (logo != null) {
+                    int altoPx = Math.min(dm.widthPixels, dm.heightPixels);
+                    int logoSide = Math.max(Estilo.dp(this, 96), Math.min(Estilo.dp(this, 150), Math.round(altoPx * 0.28f)));
+                    ImageView lv = new ImageView(this);
+                    lv.setImageBitmap(logo);
+                    lv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    LinearLayout.LayoutParams lpl = new LinearLayout.LayoutParams(logoSide, logoSide);
+                    lpl.topMargin = Estilo.dp(this, 10);
+                    lpl.bottomMargin = Estilo.dp(this, 4);
+                    box.addView(lv, lpl);
+                }
+
+                TextView autor = Estilo.texto(this, "@Cerebrosolido", 15.5f, Estilo.AMBAR, true);
+                autor.setShadowLayer(8, 0, 0, Estilo.CARMESI);
+                autor.setGravity(Gravity.CENTER);
+                box.addView(autor);
+
+                TextView gracias = Estilo.texto(this,
+                        Idioma.t(c, "Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix) y a @Juanmote"),
+                        12f, Estilo.CIAN, false);
+                gracias.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams lpg = new LinearLayout.LayoutParams(-1, -2);
+                lpg.topMargin = Estilo.dp(this, 6);
+                box.addView(gracias, lpg);
+
+                TextView legal = Estilo.texto(this,
+                        Idioma.t(c, "Mod fan no oficial (BYO).\nTodos los derechos pertenecen a Sabotage Studio y Playdigious.\nEste repositorio no incluye ningún archivo ni asset con copyright del juego."),
+                        11f, Estilo.TENUE, false);
+                legal.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams lpleg = new LinearLayout.LayoutParams(-1, -2);
+                lpleg.topMargin = Estilo.dp(this, 8);
+                box.addView(legal, lpleg);
+
+                filas.addView(box, new LinearLayout.LayoutParams(-1, -2));
+                break;
+            }
+        }
+
+        View focoInicial = null;
+        for (int i = 0; i < filas.getChildCount(); i++) {
+            View child = filas.getChildAt(i);
+            if (child.isFocusable()) { focoInicial = child; break; }
+        }
+        if (focoInicial != null) focoInicial.requestFocus();
+        else if (seccion >= 0 && seccion < pestanas.getChildCount()) pestanas.getChildAt(seccion).requestFocus();
+    }
+
+    private void fila(String label, String[] opciones, Valor val) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Estilo.fila(this));
+        row.setPadding(Estilo.dp(this, 18), Estilo.dp(this, 10), Estilo.dp(this, 18), Estilo.dp(this, 10));
+
+        TextView tvLabel = Estilo.texto(this, label, 13.5f, Estilo.TEXTO, true);
+        row.addView(tvLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView tvVal = Estilo.texto(this, "", 13f, Estilo.AMBAR, true);
+        tvVal.setGravity(Gravity.END);
+        Runnable refrescar = () -> {
+            int cur = Math.max(0, Math.min(opciones.length - 1, val.leer()));
+            tvVal.setText("◀  " + opciones[cur] + "  ▶");
+        };
+        refrescar.run();
+        row.addView(tvVal, new LinearLayout.LayoutParams(-2, -2));
+
+        Runnable cambiar = () -> {
+            int next = (val.leer() + 1) % opciones.length;
+            val.poner(next);
+            refrescar.run();
+        };
+        row.setOnClickListener(v -> cambiar.run());
+        row.setOnKeyListener((v, kc, ev) -> {
+            if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                val.poner((val.leer() + 1) % opciones.length);
+                refrescar.run();
+                return true;
+            }
+            if (kc == KeyEvent.KEYCODE_DPAD_LEFT) {
+                val.poner((val.leer() + opciones.length - 1) % opciones.length);
+                refrescar.run();
+                return true;
+            }
+            if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_ENTER || kc == KeyEvent.KEYCODE_DPAD_CENTER) {
+                cambiar.run();
+                return true;
+            }
+            return false;
+        });
+        Estilo.foco(row, 8, () -> desplazar.centrarSuave(row));
+        row.setTag(new Object[] { val, opciones, refrescar });
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Estilo.dp(this, 4);
+        lp.bottomMargin = Estilo.dp(this, 4);
+        filas.addView(row, lp);
+    }
+
+    private void botonAccion(String label, boolean acento, Runnable accion) {
+        Button b = Estilo.boton(this, label, acento);
+        b.setOnClickListener(v -> accion.run());
+        Estilo.foco(b, 8, () -> desplazar.centrarSuave(b));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Estilo.dp(this, 5);
+        lp.bottomMargin = Estilo.dp(this, 5);
+        filas.addView(b, lp);
+    }
+
+    private TextView nota(String msg) {
+        TextView t = Estilo.texto(this, msg, 11.5f, Estilo.TENUE, false);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(Estilo.dp(this, 10), Estilo.dp(this, 6), Estilo.dp(this, 10), Estilo.dp(this, 2));
+        filas.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        return t;
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_PICK_BGM && res == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {}
+            Ajustes.setBsoUri(this, uri.toString());
+            Ajustes.setMusicaLanzador(this, true);
+            MusicaLanzador.actualizar(this);
+            mostrar();
+        }
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            int k = event.getKeyCode();
+            if (k == KeyEvent.KEYCODE_BUTTON_R1 || k == KeyEvent.KEYCODE_BUTTON_L1) {
+                seccion = (seccion + (k == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : SECCIONES.length - 1)) % SECCIONES.length;
+                mostrar();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_BUTTON_B) {
+                finish();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+}

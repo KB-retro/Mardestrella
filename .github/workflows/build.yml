@@ -1,0 +1,48 @@
+name: Build Mardestrella
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Android NDK & Build-Tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-35"
+
+      - name: Build native library & launcher DEX
+        run: bash scripts/build_all.sh
+
+      - name: Package BYO patcher bundle
+        run: |
+          mkdir -p dist/build dist/scripts dist/launcher/assets
+          cp build/libmardestrella.so build/classes5.dex dist/build/
+          cp scripts/patch_apk.py scripts/patch_manifest.py dist/scripts/
+          cp -r launcher/assets/mardestrella dist/launcher/assets/
+          cp README.md dist/
+          (cd dist && zip -r ../mardestrella-patcher.zip .)
+
+      - name: Upload patcher artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mardestrella-patcher
+          path: mardestrella-patcher.zip
