@@ -29,10 +29,10 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-35"
 
-      - name: Build native library & launcher DEX
+      - name: Build native library, launcher DEX & Android Patcher APK
         run: bash scripts/build_all.sh
 
-      - name: Package BYO patcher bundle
+      - name: Package CLI patcher bundle
         run: |
           mkdir -p dist/build dist/scripts dist/launcher/assets
           cp build/libmardestrella.so build/classes5.dex dist/build/
@@ -41,8 +41,14 @@ jobs:
           cp README.md dist/
           (cd dist && zip -r ../mardestrella-patcher.zip .)
 
-      - name: Upload patcher artifact
+      - name: Upload Android Patcher APK
         uses: actions/upload-artifact@v4
         with:
-          name: mardestrella-patcher
+          name: Mardestrella-Patcher-v1.0.0
+          path: build/Mardestrella-Patcher-v1.0.0.apk
+
+      - name: Upload CLI patcher bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mardestrella-patcher-cli
           path: mardestrella-patcher.zip

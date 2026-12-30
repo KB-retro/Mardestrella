@@ -4,9 +4,18 @@
 
 # Mardestrella — Sea of Stars Android (4:3 Real + Launcher)
 
-Mod nativo **ARM64 (`libil2cpp.so`)**, **Lanzador propio** con temática del solsticio (16:9 y 4:3) y **parcheador BYO** (*Bring Your Own APK*) para **Sea of Stars en Android** (`com.playdigious.seaofstars`).
+Mod nativo **ARM64 (`libil2cpp.so`)**, **Lanzador propio** con temática del solsticio (16:9 y 4:3) y **app parcheadora Android BYO** (*Bring Your Own APK*) para **Sea of Stars en Android** (`com.playdigious.seaofstars`).
 
-> **Aviso de copyright:** Este repositorio **no contiene ningún APK, librería ni asset con copyright del juego**. El usuario aporta su propia copia legal de Android (`Sea of Stars` ARM64) y el parcheador inyecta localmente el lanzador y `libmardestrella.so`.
+> **Aviso de copyright:** Este repositorio **no contiene ningún APK, librería ni asset con copyright del juego**. El usuario aporta su propia copia legal de Android (`Sea of Stars` ARM64) y **Mardestrella Patcher** inyecta localmente el lanzador y `libmardestrella.so` en el propio dispositivo.
+
+## Instalación directa en Android / RG477M / Odin 2 (sin PC)
+
+1. Descarga **`Mardestrella-Patcher-v1.0.0.apk`** desde la pestaña **Releases**.
+2. Instálalo y ábrelo en tu dispositivo.
+3. Pulsa **Parchear Sea of Stars instalado** (o **Seleccionar APK de Sea of Stars (.apk)**).
+   - La app parchea el manifiesto binario, inyecta el lanzador y `libmardestrella.so`, alinea a **16 KB**, firma con esquema **v2/v3** y abre el instalador de Android.
+   - *(Si ya tenías instalado el APK original de Playdigious y Android avisa de conflicto de firma, desinstálalo primero antes de pulsar **Instalar Mardestrella**.)*
+4. Cuando termine, puedes pulsar **Borrar APK temporal** para recuperar los ~3 GB.
 
 ## Características principales
 
@@ -18,30 +27,27 @@ Mod nativo **ARM64 (`libil2cpp.so`)**, **Lanzador propio** con temática del sol
 - **Frecuencia objetivo:** `30 / 60 / 120 FPS` (`Application.targetFrameRate`).
 - **Controles táctiles para portátiles:** selector `Auto / Siempre / Desactivados` (`InGameTouchUI`) + ocultado automático del botón flotante `⚙`.
 - **Lanzador y Menú Rápido (estilo *País Coronario*):**
-  - Arte exclusivo del solsticio en 16:9 (`fondo_panoramico.jpg`) y 4:3 (`fondo_cuadrado.jpg`) con efectos ambientales de luz y estrellas.
-  - Marcos ornamentados **Solstice Gold & Celestial Midnight** generados con `scripts/generate_frames.py`.
+  - Arte exclusivo en 16:9 y 4:3, marcos tallados 9-slice, iconos con transparencia limpia y efectos ambientales de luz y estrellas.
   - Mismo orden de secciones: **Juego → Sistema → Imagen → Controles → Créditos**.
   - Menú rápido en partida (**Atrás** o botón flotante `⚙`) con aplicación **en vivo** (JNI → `libmardestrella.so`).
-  - Música de fondo continua en el lanzador (`AudioTrack` PCM con respaldo `MediaPlayer`), vídeo de intro, contador de FPS (`Choreographer`), selector de idioma (ES/EN), vibración y copias de seguridad `.zip` (SAF).
-- **Resolución dinámica de símbolos IL2CPP:** `libmardestrella.so` resuelve las exportaciones `il2cpp_*` mediante `dlsym`, sin RVAs fijos, para sobrevivir a actualizaciones menores del juego.
+  - Música de fondo continua (`AudioTrack` PCM + respaldo `MediaPlayer`), vídeo de intro, contador de FPS (`Choreographer`), idioma (ES/EN), vibración y copias de seguridad `.zip` (SAF).
+- **Resolución dinámica de símbolos IL2CPP:** `libmardestrella.so` resuelve `il2cpp_*` con `dlsym` (sin RVAs fijos).
 
-## Compilar y parchear
+## Compilar desde código fuente
 
 ```bash
-# 1. Compilar libmardestrella.so (ARM64, alineación 16 KB) y classes5.dex
+# Compila libmardestrella.so, classes5.dex y build/Mardestrella-Patcher-v1.0.0.apk
 bash scripts/build_all.sh
 
-# 2. Aplicar el mod sobre tu APK legal de Sea of Stars (Android ARM64)
+# Alternativa CLI en PC:
 python3 scripts/patch_apk.py Sea-of-Stars.apk Mardestrella-SeaOfStars.apk
 ```
-
-Opciones adicionales de firma en `patch_apk.py`: `--keystore`, `--ks-pass`, `--ks-alias` (si no se indican, genera un keystore de depuración temporal).
 
 ## Estructura del repositorio
 
 - `native/`: Librería nativa C++17 `libmardestrella.so` (`And64InlineHook`, resolvedor dinámico IL2CPP, hooks AAPCS64 y puente JNI).
-- `launcher/java/es/kbretro/mardestrella/`: Lanzador, Opciones, Menú Rápido (`JuegoActivity extends UnityPlayerActivity`), Backup SAF, música, idioma y estilos.
-- `launcher/assets/mardestrella/`: Fondos 16:9/4:3, marcos Solstice, iconos KB-retro y vídeo de intro.
+- `launcher/`: Lanzador, Opciones, Menú Rápido (`JuegoActivity extends UnityPlayerActivity`), Backup SAF, música, idioma, estilos y arte Solstice.
+- `patcher/`: App Android standalone **`Mardestrella Patcher`** (AXML, streaming raw-ZIP64 con alineación 16 KB y firma `com.android.apksig.ApkSigner`).
 - `scripts/`: `build_all.sh`, `patch_apk.py`, `patch_manifest.py` y `generate_frames.py`.
 - `docs/ANALYSIS.md`: Análisis técnico completo del APK `v1.1.59964` y sus objetivos IL2CPP.
 - `.github/workflows/build.yml`: Compilación automática en GitHub Actions.
@@ -49,5 +55,5 @@ Opciones adicionales de firma en `patch_apk.py`: `--keystore`, `--ks-pass`, `--k
 ## Créditos y agradecimientos
 
 - **Juego original:** *Sea of Stars* por **Sabotage Studio** · Port móvil oficial por **Playdigious**.
-- **Mod y lanzador *Mardestrella*:** **@Cerebrosolido** (`KB-retro`).
+- **Mod, lanzador y parcheador *Mardestrella*:** **@Cerebrosolido** (`KB-retro`).
 - **Agradecimientos especiales:** a **TLin-Y** por la investigación de aspecto en [`SeaOfStars_ARFix`](https://github.com/TLin-Y/SteamAnyAspectRatioMods) y a **@Juanmote**.
