@@ -79,11 +79,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private LinearLayout pestanasMenu, filasMenu;
     private Estilo.SmoothScrollView scrollMenu;
     private View btnVolverMenu;
-    private TextView btnAjustesFlotante, txtFps, avisoMenu, ayudaMenu;
+    private TextView btnAjustesFlotante, txtFps, avisoMenu, ayudaMenu, avisoJuego;
 
     private final List<MenuItem> itemsMenu = new ArrayList<>();
     private int seccionMenu = 0;
+    private int vistaJuego = 0; // 0=principal, 1=guardar ranuras, 2=cargar ranuras
     private int filaIndice = 0;
+    private int quickLoadOnStart = -1;
     private boolean menuAbierto = false;
     private boolean bridgeIniciado = false;
     private Object backCallbackToken = null;
@@ -120,11 +122,16 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable iniciarBridgeDiferido = () -> {
-        if (bridgeIniciado || isFinishing() || isDestroyed() || Ajustes.safeMode(this)) return;
+        if (bridgeIniciado || isFinishing() || isDestroyed()) return;
         bridgeIniciado = true;
         Ajustes.anotarTrace(this, "11: MardestrellaBridge.init (delayed)");
         try {
             MardestrellaBridge.init(this);
+            if (quickLoadOnStart >= 0) {
+                MardestrellaBridge.setQuickLoad(quickLoadOnStart);
+                Ajustes.setPendingQuickLoad(this, -1);
+                quickLoadOnStart = -1;
+            }
         } catch (Throwable t) {
             registrarError("MardestrellaBridge.init", t);
         }
@@ -133,6 +140,12 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         if (avisoMenu != null) {
             avisoMenu.animate().alpha(0f).setDuration(200)
                     .withEndAction(() -> avisoMenu.setVisibility(View.GONE)).start();
+        }
+    };
+    private final Runnable ocultarAvisoJuego = () -> {
+        if (avisoJuego != null) {
+            avisoJuego.animate().alpha(0f).setDuration(220)
+                    .withEndAction(() -> avisoJuego.setVisibility(View.GONE)).start();
         }
     };
 
@@ -220,9 +233,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         instancia = this;
         vibracionPrefCache = Ajustes.vibracion(this);
         Ajustes.migrarVersion(this);
-        Ajustes.anotarTrace(this, "01: JuegoActivity.onCreate enter safeMode=" + Ajustes.safeMode(this));
+        quickLoadOnStart = getIntent() != null ? getIntent().getIntExtra("quick_load_slot", -1) : -1;
+        if (quickLoadOnStart < 0) {
+            quickLoadOnStart = Ajustes.pendingQuickLoad(this);
+        }
+        Ajustes.setPendingQuickLoad(this, quickLoadOnStart);
+        Ajustes.anotarTrace(this, "01: JuegoActivity.onCreate enter ql=" + quickLoadOnStart);
         instalarCrashHandlerJava();
-        Ajustes.sincronizarIni(this);
 
         try {
             Intent intent = getIntent();
@@ -334,15 +351,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         try {
             Estilo.pantallaCompleta(this);
             if (mUnityPlayer != null) mUnityPlayer.onResume();
-            if (bridgeIniciado && !Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
+            if (bridgeIniciado) MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
             if (menuAbierto && mUnityPlayer != null) {
                 mUnityPlayer.pause();
             }
             Ajustes.anotarTrace(this, "09: onResume done");
-            if (!bridgeIniciado && !Ajustes.safeMode(this)) {
+            if (!bridgeIniciado) {
                 uiHandler.removeCallbacks(iniciarBridgeDiferido);
-                uiHandler.postDelayed(iniciarBridgeDiferido, 2500L);
+                uiHandler.postDelayed(iniciarBridgeDiferido, quickLoadOnStart >= 0 ? 800L : 2000L);
             }
         } catch (Throwable t) {
             registrarError("onResume", t);
@@ -405,6 +422,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         lpFps.leftMargin = Estilo.dp(this, 12);
         addContentView(txtFps, lpFps);
 
+        // 2b. Aviso flotante superior centrado (guardado / carga / inicio rápido)
+        avisoJuego = Estilo.avisoBanner(this, "");
+        avisoJuego.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lpAvJ = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lpAvJ.topMargin = Estilo.dp(this, 14);
+        addContentView(avisoJuego, lpAvJ);
+
         // 3. Botón táctil discreto ⚙ arriba-derecha (se oculta si touchMode == Desactivados)
         btnAjustesFlotante = Estilo.texto(this, "⚙", 18, Estilo.AMBAR, true);
         btnAjustesFlotante.setGravity(Gravity.CENTER);
@@ -425,6 +449,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Estilo.panel(this));
+        card.setClipChildren(false);
+        card.setClipToPadding(false);
         Estilo.aplicarPaddingPanel(card, this);
 
         LinearLayout cab = new LinearLayout(this);
@@ -432,7 +458,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         cab.setGravity(Gravity.CENTER_VERTICAL);
         cab.setClipChildren(false);
         cab.setClipToPadding(false);
-        btnVolverMenu = Estilo.botonVolver(this, this::toggleMenu);
+        btnVolverMenu = Estilo.botonVolver(this, this::manejarBackMenu);
         LinearLayout.LayoutParams lpBack = new LinearLayout.LayoutParams(Estilo.dp(this, 42), Estilo.dp(this, 34));
         lpBack.rightMargin = Estilo.dp(this, 6);
         cab.addView(btnVolverMenu, lpBack);
@@ -456,7 +482,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         scrollMenu = new Estilo.SmoothScrollView(this);
         filasMenu = new LinearLayout(this);
         filasMenu.setOrientation(LinearLayout.VERTICAL);
-        filasMenu.setPadding(Estilo.dp(this, 6), Estilo.dp(this, 4), Estilo.dp(this, 6), Estilo.dp(this, 4));
+        filasMenu.setClipChildren(false);
+        filasMenu.setClipToPadding(false);
+        int fp = Estilo.dp(this, 14);
+        filasMenu.setPadding(fp, Estilo.dp(this, 6), fp, Estilo.dp(this, 6));
         scrollMenu.addView(filasMenu);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
         slp.topMargin = Estilo.dp(this, 6);
@@ -478,6 +507,23 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         int[] tam = Estilo.tamanoPanel(this, true);
         overlayMenu.addView(card, new FrameLayout.LayoutParams(tam[0], tam[1], Gravity.CENTER));
         addContentView(overlayMenu, new ViewGroup.LayoutParams(-1, -1));
+    }
+
+    /** Muestra un aviso breve flotante en la parte superior desde libmardestrella.so (JNI). */
+    public static void mostrarAvisoJuego(String msg) {
+        JuegoActivity act = instancia;
+        if (act == null || msg == null || msg.isEmpty()) return;
+        act.uiHandler.post(() -> {
+            if (act.avisoJuego == null) return;
+            act.uiHandler.removeCallbacks(act.ocultarAvisoJuego);
+            act.avisoJuego.setText(msg);
+            act.avisoJuego.animate().cancel();
+            act.avisoJuego.setAlpha(0f);
+            act.avisoJuego.setVisibility(View.VISIBLE);
+            act.avisoJuego.bringToFront();
+            act.avisoJuego.animate().alpha(1f).setDuration(180).start();
+            act.uiHandler.postDelayed(act.ocultarAvisoJuego, 2800L);
+        });
     }
 
     private void actualizarHudAuxiliar() {
@@ -512,10 +558,21 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         else abrirMenu();
     }
 
+    private void manejarBackMenu() {
+        if (seccionMenu == 0 && vistaJuego != 0) {
+            vistaJuego = 0;
+            filaIndice = 0;
+            pintarSeccionMenu();
+        } else {
+            cerrarMenu();
+        }
+    }
+
     private void abrirMenu() {
         detenerVibracion();
         menuAbierto = true;
         seccionMenu = 0;
+        vistaJuego = 0;
         filaIndice = 0;
         if (mUnityPlayer != null) {
             mUnityPlayer.setFocusable(false);
@@ -548,7 +605,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private void aplicarLive() {
         try {
-            if (!Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
+            MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
         } catch (Throwable t) {
             registrarError("aplicarLive", t);
@@ -611,7 +668,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             t.setBackground(Estilo.pestana(this, activa));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccionMenu = n; filaIndice = 0; pintarSeccionMenu(); });
+            t.setOnClickListener(v -> { seccionMenu = n; vistaJuego = 0; filaIndice = 0; pintarSeccionMenu(); });
             t.setFocusable(false);
             pestanasMenu.addView(t, tp);
         }
@@ -621,23 +678,39 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
         switch (seccionMenu) {
             case 0: // Juego
-                botonAccion(Idioma.t(c, "▶  Reanudar partida"), true, this::cerrarMenu);
-                botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), false, () -> {
-                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
-                    if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
-                    Intent i = new Intent(this, LanzadorActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    i.putExtra("desde_juego", true);
-                    startActivity(i);
-                    finish();
-                });
-                botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
-                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
-                    finishAffinity();
-                    System.exit(0);
-                });
-                botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
-                        confirmarRestablecer(true, () -> Ajustes.restablecerTodo(c), "Todos los ajustes restablecidos."));
+                if (vistaJuego == 1) {
+                    pintarSelectorRanuras(true);
+                } else if (vistaJuego == 2) {
+                    pintarSelectorRanuras(false);
+                } else {
+                    botonAccion(Idioma.t(c, "▶  Reanudar partida"), true, this::cerrarMenu);
+                    botonAccion(Idioma.t(c, "💾  Guardar partida"), false, () -> {
+                        vistaJuego = 1;
+                        filaIndice = 0;
+                        pintarSeccionMenu();
+                    });
+                    botonAccion(Idioma.t(c, "📂  Cargar partida"), false, () -> {
+                        vistaJuego = 2;
+                        filaIndice = 0;
+                        pintarSeccionMenu();
+                    });
+                    botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), false, () -> {
+                        Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
+                        if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
+                        Intent i = new Intent(this, LanzadorActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        i.putExtra("desde_juego", true);
+                        startActivity(i);
+                        finish();
+                    });
+                    botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
+                        Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
+                        finishAffinity();
+                        System.exit(0);
+                    });
+                    botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
+                            confirmarRestablecer(true, () -> Ajustes.restablecerTodo(c), "Todos los ajustes restablecidos."));
+                }
                 break;
 
             case 1: // Sistema
@@ -648,24 +721,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 filaOpcion(Idioma.t(c, "Contador de FPS"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Modo seguro (sin hooks)"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.safeMode(c) ? 1 : 0; }
-                    public void poner(int v) {
-                        boolean safe = (v == 1);
-                        Ajustes.setSafeMode(c, safe);
-                        if (!safe && !bridgeIniciado) {
-                            bridgeIniciado = true;
-                            try {
-                                MardestrellaBridge.init(c);
-                            } catch (Throwable t) {
-                                registrarError("MardestrellaBridge.init(menu)", t);
-                            }
-                            mostrarAvisoMenu(Idioma.t(c, "Hooks nativos activados."));
-                        } else if (safe) {
-                            mostrarAvisoMenu(Idioma.t(c, "Modo seguro: reinicia el juego para aplicar."));
-                        }
-                    }
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerSistema(c), "Ajustes de la sección restablecidos."));
@@ -853,7 +908,42 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         filasMenu.addView(b, lp);
     }
 
-    private int remapNintendoKey(int kc) {
+    private void pintarSelectorRanuras(boolean guardar) {
+        final Context c = this;
+        String baseAuto = guardar
+                ? ("💾  " + Idioma.t(c, "Guardado rápido (Autoguardado)"))
+                : ("⚡  " + Ajustes.descripcionRanura(c, 0));
+        botonAccion(baseAuto, true, () -> {
+            if (!guardar && !Ajustes.tienePartidasGuardadas(c)) {
+                mostrarAvisoMenu(Idioma.t(c, "Esta ranura está vacía."));
+                return;
+            }
+            cerrarMenu();
+            if (guardar) MardestrellaBridge.quickSave(-1);
+            else MardestrellaBridge.quickLoadInGame(0);
+        });
+        for (int s = 1; s <= 4; s++) {
+            final int slot1 = s;
+            final boolean existe = Ajustes.buscarArchivoRanura(c, slot1) != null;
+            String icono = guardar ? "💾  " : "📂  ";
+            botonAccion(icono + Ajustes.descripcionRanura(c, slot1), false, () -> {
+                if (!guardar && !existe) {
+                    mostrarAvisoMenu(Idioma.t(c, "Esta ranura está vacía."));
+                    return;
+                }
+                cerrarMenu();
+                if (guardar) MardestrellaBridge.quickSave(slot1 - 1);
+                else MardestrellaBridge.quickLoadInGame(slot1);
+            });
+        }
+        botonAccion(Idioma.t(c, "↩  Volver"), false, () -> {
+            vistaJuego = 0;
+            filaIndice = 0;
+            pintarSeccionMenu();
+        });
+    }
+
+    private int remapXboxKey(int kc) {
         switch (kc) {
             case KeyEvent.KEYCODE_BUTTON_A: return KeyEvent.KEYCODE_BUTTON_B;
             case KeyEvent.KEYCODE_BUTTON_B: return KeyEvent.KEYCODE_BUTTON_A;
@@ -878,7 +968,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
         if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_MODE) {
             if (down && primerPulso) {
-                toggleMenu();
+                if (menuAbierto) manejarBackMenu();
+                else toggleMenu();
             }
             return true;
         }
@@ -902,6 +993,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         ultimoAccionMs = now;
                         int delta = (kc == KeyEvent.KEYCODE_BUTTON_R1) ? 1 : (SECCIONES.length - 1);
                         seccionMenu = (seccionMenu + delta) % SECCIONES.length;
+                        vistaJuego = 0;
                         filaIndice = 0;
                         pintarSeccionMenu();
                     }
@@ -943,15 +1035,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     return true;
                 }
                 if (Ajustes.esBotonCancelar(this, kc)) {
-                    if (primerPulso) cerrarMenu();
+                    if (primerPulso) manejarBackMenu();
                     return true;
                 }
             }
             return true;
         }
 
-        if (mUnityPlayer != null && Ajustes.esLayoutNintendo(this)) {
-            int remapped = remapNintendoKey(kc);
+        if (mUnityPlayer != null && Ajustes.esLayoutInvertido(this)) {
+            int remapped = remapXboxKey(kc);
             if (remapped != kc && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
                 KeyEvent swapped = new KeyEvent(
                         event.getDownTime(),

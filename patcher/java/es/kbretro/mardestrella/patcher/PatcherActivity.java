@@ -60,7 +60,7 @@ import java.util.Locale;
 
 /** App parcheadora BYO de Mardestrella (parchea Sea of Stars directamente en Android, sin PC). */
 public class PatcherActivity extends Activity {
-    private static final String VERSION = "1.0.8";
+    private static final String VERSION = "1.0.9";
     private static final String TARGET_PKG = "com.playdigious.seaofstars";
     private static final String PAYLOAD_DIR = "payload/";
     private static final int REQ_PICK_APK = 7001;
@@ -171,6 +171,8 @@ public class PatcherActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setClipChildren(false);
+        panel.setClipToPadding(false);
         Bitmap bmpPanel = assetBmp(cuad ? "marco_panel_43.png" : "marco_panel_169.png");
         if (bmpPanel != null) {
             panel.setBackground(cuad
@@ -219,10 +221,14 @@ public class PatcherActivity extends Activity {
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setFillViewport(true);
         scroll.setFocusable(false);
+        scroll.setClipChildren(false);
+        scroll.setClipToPadding(false);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setGravity(Gravity.CENTER);
-        body.setPadding(dp(6), dp(6), dp(6), dp(6));
+        body.setClipChildren(false);
+        body.setClipToPadding(false);
+        body.setPadding(dp(14), dp(6), dp(14), dp(6));
         scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         LinearLayout.LayoutParams lpscroll = new LinearLayout.LayoutParams(-1, 0, 1f);
         lpscroll.topMargin = dp(6);
@@ -343,7 +349,7 @@ public class PatcherActivity extends Activity {
         if (bg instanceof SolsticeCapDrawable) {
             ((SolsticeCapDrawable) bg).setFocused(focused);
         }
-        v.animate().scaleX(focused ? 1.02f : 1f).scaleY(focused ? 1.02f : 1f).setDuration(90).start();
+        v.animate().scaleX(focused ? 1.015f : 1f).scaleY(focused ? 1.015f : 1f).setDuration(90).start();
     }
 
     private Button makeButton(String s, boolean accent) {

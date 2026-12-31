@@ -69,6 +69,21 @@ public final class MardestrellaBridge {
         }
     }
 
+    public static void setQuickLoad(int slot) {
+        if (!cargado) return;
+        try { nativeSetQuickLoad(slot); } catch (Throwable t) { Log.e(TAG, "Error en nativeSetQuickLoad", t); }
+    }
+
+    public static void quickSave(int slot) {
+        if (!cargado) return;
+        try { nativeQuickSave(slot); } catch (Throwable t) { Log.e(TAG, "Error en nativeQuickSave", t); }
+    }
+
+    public static void quickLoadInGame(int slot) {
+        if (!cargado) return;
+        try { nativeQuickLoadInGame(slot); } catch (Throwable t) { Log.e(TAG, "Error en nativeQuickLoadInGame", t); }
+    }
+
     private static native void nativeInit(String configPath);
     private static native void nativeApplyConfig(
             int aspectMode,
@@ -86,4 +101,7 @@ public final class MardestrellaBridge {
             int resScaleIdx
     );
     private static native String nativeGetStatus();
+    private static native void nativeSetQuickLoad(int slot);
+    private static native void nativeQuickSave(int slot);
+    private static native void nativeQuickLoadInGame(int slot);
 }

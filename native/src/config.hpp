@@ -27,6 +27,9 @@ struct ModConfig {
     std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear
     std::atomic<int> sharpness{1};      // 0=Suave, 1=Media, 2=Alta (filter intensity)
     std::atomic<int> resScaleIdx{2};    // kept for JNI signature stability (URP renderScale forced to 1.0)
+    std::atomic<int> pendingQuickLoad{-1};       // -1=none, 0=latest/auto, 1..9=slot 0..8
+    std::atomic<int> pendingSaveSlot{-2};        // -2=none, -1=autosave/current, 0..8=target slot
+    std::atomic<int> pendingInGameLoadSlot{-1};  // -1=none, 0=latest/auto, 1..9=slot 0..8
     std::atomic<uint32_t> generation{1};
 };
 
@@ -125,6 +128,9 @@ inline void LoadIni(const std::string& path) {
         else if (k == "upscalerMode") upscalerMode = iv;
         else if (k == "sharpness") sharpness = iv;
         else if (k == "resScaleIdx") resScaleIdx = iv;
+        else if (k == "quickLoadSlot" && iv >= 0) {
+            g.pendingQuickLoad.store(std::clamp(iv, 0, 9), std::memory_order_release);
+        }
     }
     ApplyValues(aspectMode, fovX100, hideBars, ignoreSafe, stretch, fps, touch,
                 visualFilter, crtEnabled, ditherEnabled, upscalerMode, sharpness, resScaleIdx);

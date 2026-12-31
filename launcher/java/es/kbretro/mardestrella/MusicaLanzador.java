@@ -176,7 +176,7 @@ final class MusicaLanzador {
                             .setSampleRate(sampleRate)
                             .setChannelMask(chMask)
                             .build())
-                    .setBufferSizeInBytes(Math.max(minBuf * 2, 16384))
+                    .setBufferSizeInBytes(Math.max(minBuf * 4, 65536))
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build();
             at.setVolume(0.55f);
@@ -187,32 +187,56 @@ final class MusicaLanzador {
             codec.start();
 
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            byte[] pcmBuf = new byte[8192];
+            byte[] pcmBuf = new byte[16384];
+            boolean inputEos = false;
+            boolean trimmingLead = true;
             while (!pcmStop && !Thread.currentThread().isInterrupted()) {
-                int inIdx = codec.dequeueInputBuffer(10000);
-                if (inIdx >= 0) {
-                    ByteBuffer ib = codec.getInputBuffer(inIdx);
-                    if (ib != null) {
-                        int read = ex.readSampleData(ib, 0);
-                        if (read < 0) {
-                            ex.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
-                            codec.queueInputBuffer(inIdx, 0, 0, 0, 0);
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, read, ex.getSampleTime(), 0);
-                            ex.advance();
+                if (!inputEos) {
+                    int inIdx = codec.dequeueInputBuffer(8000);
+                    if (inIdx >= 0) {
+                        ByteBuffer ib = codec.getInputBuffer(inIdx);
+                        if (ib != null) {
+                            int read = ex.readSampleData(ib, 0);
+                            if (read < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                inputEos = true;
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, read, ex.getSampleTime(), 0);
+                                ex.advance();
+                            }
                         }
                     }
                 }
-                int outIdx = codec.dequeueOutputBuffer(info, 10000);
+                int outIdx = codec.dequeueOutputBuffer(info, 8000);
                 if (outIdx >= 0) {
                     ByteBuffer ob = codec.getOutputBuffer(outIdx);
                     if (ob != null && info.size > 0) {
                         if (pcmBuf.length < info.size) pcmBuf = new byte[info.size];
                         ob.position(info.offset);
                         ob.get(pcmBuf, 0, info.size);
-                        at.write(pcmBuf, 0, info.size);
+                        int start = 0;
+                        if (trimmingLead) {
+                            for (int i = 0; i + 1 < info.size; i += 2) {
+                                int sample = (short) ((pcmBuf[i] & 0xFF) | (pcmBuf[i + 1] << 8));
+                                if (Math.abs(sample) >= 32) {
+                                    start = i;
+                                    trimmingLead = false;
+                                    break;
+                                }
+                            }
+                            if (trimmingLead) start = info.size;
+                        }
+                        if (start < info.size) {
+                            at.write(pcmBuf, start, info.size - start);
+                        }
                     }
                     codec.releaseOutputBuffer(outIdx, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        codec.flush();
+                        ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                        inputEos = false;
+                        trimmingLead = true;
+                    }
                 }
             }
         } catch (Throwable t) {

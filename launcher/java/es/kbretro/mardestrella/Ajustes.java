@@ -8,11 +8,14 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.8";
+    static final String VERSION = "1.0.9";
 
     // Claves
     private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -22,7 +25,7 @@ final class Ajustes {
     private static final String K_STRETCH       = "pixel_stretch";      // true = llenar pantalla (default)
     private static final String K_FPS           = "target_fps";         // 30 / 60 / 120
     private static final String K_TOUCH         = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
-    private static final String K_PAD_LAYOUT    = "pad_layout";         // 0=Xbox, 1=Nintendo
+    private static final String K_PAD_LAYOUT    = "pad_layout";         // 0=Nintendo (RG477M estándar), 1=Xbox (A/B y X/Y intercambiados)
     private static final String K_VIBRACION     = "vibracion";
     private static final String K_FPS_COUNTER   = "fps_counter";
     private static final String K_MUSICA        = "musica_lanzador";
@@ -31,6 +34,7 @@ final class Ajustes {
     private static final String K_INTRO_VISTA   = "intro_vista";
     private static final String K_SAFE_MODE     = "safe_mode";
     private static final String K_LAST_VERSION  = "last_version";
+    private static final String K_QUICK_LOAD    = "pending_quick_load"; // -1=ninguno, 0=última/auto, 1..4=ranura
 
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
     private static final String K_VISUAL_FILTER = "visual_filter";      // 0..6
@@ -50,7 +54,7 @@ final class Ajustes {
             "125% (Muy cercano)"
     };
     static final int[] FPS_VALS = { 30, 60, 120 };
-    static final String[] PAD_LAYOUT_ES = { "Xbox (A abajo / B der.)", "Nintendo (A der. / B abajo)" };
+    static final String[] PAD_LAYOUT_ES = { "Nintendo (Estándar RG477M)", "Xbox (A/B y X/Y intercambiados)" };
 
     static final String[] FILTROS_ES = {
             "Original",
@@ -181,8 +185,10 @@ final class Ajustes {
         if (!VERSION.equals(prev)) {
             SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
-                    .putBoolean(K_SAFE_MODE, false);
-            if (!"1.0.5".equals(prev) && !"1.0.6".equals(prev) && !"1.0.7".equals(prev)) {
+                    .putBoolean(K_SAFE_MODE, false)
+                    .putInt(K_QUICK_LOAD, -1)
+                    .putInt(K_PAD_LAYOUT, 0);
+            if (!"1.0.5".equals(prev) && !"1.0.6".equals(prev) && !"1.0.7".equals(prev) && !"1.0.8".equals(prev)) {
                 ed.putInt(K_FOV_IDX, 3)
                         .putBoolean(K_STRETCH, true)
                         .putInt(K_UPSCALER, 0)
@@ -217,6 +223,10 @@ final class Ajustes {
             sb.append("upscalerMode=").append(upscalerMode(c)).append('\n');
             sb.append("sharpness=").append(sharpness(c)).append('\n');
             sb.append("resScaleIdx=").append(resScale(c)).append('\n');
+            int ql = pendingQuickLoad(c);
+            if (ql >= 0) {
+                sb.append("quickLoadSlot=").append(ql).append('\n');
+            }
             File out = archivoIni(c);
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -259,12 +269,13 @@ final class Ajustes {
     static int touchMode(Context c) { return Math.max(0, Math.min(2, prefs(c).getInt(K_TOUCH, 0))); }
     static void setTouchMode(Context c, int v) { putInt(c, K_TOUCH, Math.max(0, Math.min(2, v))); }
 
+    // 0 = Nintendo (estándar físico RG477M: sin invertir A/B ni X/Y), 1 = Xbox (A/B y X/Y intercambiados)
     static int padLayout(Context c) { return Math.max(0, Math.min(1, prefs(c).getInt(K_PAD_LAYOUT, 0))); }
     static void setPadLayout(Context c, int v) { putInt(c, K_PAD_LAYOUT, Math.max(0, Math.min(1, v))); }
-    static boolean esLayoutNintendo(Context c) { return padLayout(c) == 1; }
+    static boolean esLayoutInvertido(Context c) { return padLayout(c) == 1; }
 
     static boolean esBotonConfirmar(Context c, int kc) {
-        int btn = esLayoutNintendo(c) ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_BUTTON_A;
+        int btn = esLayoutInvertido(c) ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_BUTTON_A;
         return kc == btn
                 || kc == KeyEvent.KEYCODE_DPAD_CENTER
                 || kc == KeyEvent.KEYCODE_ENTER
@@ -272,26 +283,20 @@ final class Ajustes {
     }
 
     static boolean esBotonCancelar(Context c, int kc) {
-        int btn = esLayoutNintendo(c) ? KeyEvent.KEYCODE_BUTTON_A : KeyEvent.KEYCODE_BUTTON_B;
+        int btn = esLayoutInvertido(c) ? KeyEvent.KEYCODE_BUTTON_A : KeyEvent.KEYCODE_BUTTON_B;
         return kc == btn || kc == KeyEvent.KEYCODE_ESCAPE;
     }
 
     static String ayudaOpciones(Context c) {
-        return Idioma.t(c, esLayoutNintendo(c)
-                ? "Ⓐ(der) / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ(abj) volver"
-                : "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver");
+        return Idioma.t(c, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver");
     }
 
     static String ayudaLanzador(Context c) {
-        return Idioma.t(c, esLayoutNintendo(c)
-                ? "◀ ▶ elegir  ·  Ⓐ(der) abrir  ·  Ⓑ(abj) salir"
-                : "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir");
+        return Idioma.t(c, "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir");
     }
 
     static String ayudaSalir(Context c) {
-        return Idioma.t(c, esLayoutNintendo(c)
-                ? "◀ ▶ elegir  ·  Ⓐ(der) confirmar  ·  Ⓑ(abj) cancelar"
-                : "◀ ▶ elegir  ·  Ⓐ confirmar  ·  Ⓑ cancelar");
+        return Idioma.t(c, "◀ ▶ elegir  ·  Ⓐ confirmar  ·  Ⓑ cancelar");
     }
 
     static boolean vibracion(Context c) { return prefs(c).getBoolean(K_VIBRACION, true); }
@@ -312,8 +317,87 @@ final class Ajustes {
     static boolean introVista(Context c) { return prefs(c).getBoolean(K_INTRO_VISTA, false); }
     static void setIntroVista(Context c, boolean v) { prefs(c).edit().putBoolean(K_INTRO_VISTA, v).apply(); }
 
-    static boolean safeMode(Context c) { return prefs(c).getBoolean(K_SAFE_MODE, false); }
-    static void setSafeMode(Context c, boolean v) { prefs(c).edit().putBoolean(K_SAFE_MODE, v).apply(); }
+    // Modo seguro eliminado: los hooks nativos se ejecutan siempre.
+    static boolean safeMode(Context c) { return false; }
+    static void setSafeMode(Context c, boolean v) {}
+
+    static int pendingQuickLoad(Context c) { return prefs(c).getInt(K_QUICK_LOAD, -1); }
+    static void setPendingQuickLoad(Context c, int slot) {
+        prefs(c).edit().putInt(K_QUICK_LOAD, slot).commit();
+        sincronizarIni(c);
+    }
+
+    private static void escanearSavesRec(File dir, int depth, java.util.List<File> out) {
+        if (dir == null || !dir.isDirectory() || depth > 3) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                escanearSavesRec(f, depth + 1, out);
+            } else {
+                String n = f.getName();
+                if (n.endsWith(".sos") && (n.startsWith("SOS_SaveSlot") || n.startsWith("Autosave_")) && f.length() > 0) {
+                    out.add(f);
+                }
+            }
+        }
+    }
+
+    /** Busca el archivo de guardado de Sea of Stars para la ranura (0 = más reciente / autoguardado, 1..4 = ranura). */
+    static File buscarArchivoRanura(Context c, int slot1Based) {
+        java.util.List<File> found = new java.util.ArrayList<>();
+        escanearSavesRec(carpetaDatos(c), 0, found);
+        if (found.isEmpty()) {
+            File intDir = c.getFilesDir();
+            if (intDir != null && !intDir.equals(carpetaDatos(c))) {
+                escanearSavesRec(intDir, 0, found);
+            }
+        }
+        if (slot1Based == 0) {
+            File newest = null;
+            for (File f : found) {
+                if (newest == null || f.lastModified() > newest.lastModified()) newest = f;
+            }
+            return newest;
+        }
+        int idx0 = slot1Based - 1;
+        String p1 = "SOS_SaveSlot" + idx0 + ".sos";
+        String p2 = "SOS_SaveSlot_" + idx0 + ".sos";
+        String p3 = "SOS_SaveSlot" + slot1Based + ".sos";
+        for (File f : found) {
+            String n = f.getName();
+            if (n.equalsIgnoreCase(p1) || n.equalsIgnoreCase(p2)) return f;
+        }
+        for (File f : found) {
+            if (f.getName().equalsIgnoreCase(p3)) return f;
+        }
+        return null;
+    }
+
+    static boolean tienePartidasGuardadas(Context c) {
+        return buscarArchivoRanura(c, 0) != null;
+    }
+
+    static String fechaArchivo(File f) {
+        if (f == null || !f.isFile()) return "";
+        try {
+            return new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(new Date(f.lastModified()));
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    static String descripcionRanura(Context c, int slot1Based) {
+        File f = buscarArchivoRanura(c, slot1Based);
+        String base = (slot1Based == 0)
+                ? Idioma.t(c, "Última partida")
+                : (Idioma.t(c, "Ranura") + " " + slot1Based);
+        if (f == null) {
+            return base + "  —  " + Idioma.t(c, "Vacía");
+        }
+        String fecha = fechaArchivo(f);
+        return fecha.isEmpty() ? base : (base + "  ·  " + fecha);
+    }
 
     static int visualFilter(Context c) { return Math.max(0, Math.min(FILTROS_ES.length - 1, prefs(c).getInt(K_VISUAL_FILTER, 0))); }
     static void setVisualFilter(Context c, int v) { putInt(c, K_VISUAL_FILTER, Math.max(0, Math.min(FILTROS_ES.length - 1, v))); }

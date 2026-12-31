@@ -53,6 +53,7 @@ public class OpcionesActivity extends Activity {
     }
 
     private int seccion = 0;
+    private int vistaJuego = 0; // 0=principal, 1=cargar ranuras
     private int filaIndice = 0;
     private final List<OpcionItem> items = new ArrayList<>();
     private Object backCallbackToken = null;
@@ -63,7 +64,7 @@ public class OpcionesActivity extends Activity {
     private LinearLayout pestanas, filas;
     private Estilo.SmoothScrollView desplazar;
     private View btnVolver;
-    private TextView aviso, ayuda, notaBso;
+    private TextView aviso, ayuda;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable ocultarAviso = () -> {
         if (aviso != null) {
@@ -77,7 +78,7 @@ public class OpcionesActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         seccion = getIntent().getIntExtra(SECCION, 0);
-        backCallbackToken = Estilo.registrarBack(this, this::finish);
+        backCallbackToken = Estilo.registrarBack(this, this::manejarVolver);
 
         FrameLayout raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Estilo.FONDO);
@@ -92,6 +93,8 @@ public class OpcionesActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Estilo.panel(this));
+        panel.setClipChildren(false);
+        panel.setClipToPadding(false);
         Estilo.aplicarPaddingPanel(panel, this);
 
         LinearLayout cabecera = new LinearLayout(this);
@@ -100,7 +103,7 @@ public class OpcionesActivity extends Activity {
         cabecera.setClipChildren(false);
         cabecera.setClipToPadding(false);
 
-        btnVolver = Estilo.botonVolver(this, this::finish);
+        btnVolver = Estilo.botonVolver(this, this::manejarVolver);
         LinearLayout.LayoutParams lpBack = new LinearLayout.LayoutParams(Estilo.dp(this, 42), Estilo.dp(this, 34));
         lpBack.rightMargin = Estilo.dp(this, 6);
         cabecera.addView(btnVolver, lpBack);
@@ -125,8 +128,10 @@ public class OpcionesActivity extends Activity {
         desplazar = new Estilo.SmoothScrollView(this);
         filas = new LinearLayout(this);
         filas.setOrientation(LinearLayout.VERTICAL);
-        int fp = Estilo.dp(this, 6);
-        filas.setPadding(fp, Estilo.dp(this, 4), fp, Estilo.dp(this, 4));
+        filas.setClipChildren(false);
+        filas.setClipToPadding(false);
+        int fp = Estilo.dp(this, 14);
+        filas.setPadding(fp, Estilo.dp(this, 6), fp, Estilo.dp(this, 6));
         desplazar.addView(filas);
 
         LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, 0, 1f);
@@ -199,11 +204,52 @@ public class OpcionesActivity extends Activity {
         dlg.show();
     }
 
+    private void manejarVolver() {
+        if (seccion == SEC_JUEGO && vistaJuego != 0) {
+            vistaJuego = 0;
+            filaIndice = 0;
+            mostrar();
+        } else {
+            finish();
+        }
+    }
+
+    private void lanzarJuego(int quickLoadSlot) {
+        Ajustes.setPendingQuickLoad(this, quickLoadSlot);
+        Ajustes.limpiarUltimoError(this);
+        Ajustes.iniciarTrace(this, "00: Opciones -> startActivity(JuegoActivity) ql=" + quickLoadSlot);
+        MusicaLanzador.parar();
+        Intent i = new Intent(this, JuegoActivity.class);
+        if (quickLoadSlot >= 0) i.putExtra("quick_load_slot", quickLoadSlot);
+        startActivity(i);
+        finish();
+    }
+
+    private void pintarSelectorCarga() {
+        final Context c = this;
+        for (int s = 0; s <= 4; s++) {
+            final int slot = s;
+            final boolean existe = Ajustes.buscarArchivoRanura(c, slot) != null;
+            String label = (slot == 0 ? "⚡  " : "📂  ") + Ajustes.descripcionRanura(c, slot);
+            botonAccion(label, slot == 0, () -> {
+                if (!existe) {
+                    mostrarAviso(Idioma.t(c, "Esta ranura está vacía."));
+                    return;
+                }
+                lanzarJuego(slot);
+            });
+        }
+        botonAccion(Idioma.t(c, "↩  Volver"), false, () -> {
+            vistaJuego = 0;
+            filaIndice = 0;
+            mostrar();
+        });
+    }
+
     private void mostrar() {
         actualizarBtnVolver();
         uiHandler.removeCallbacks(ocultarAviso);
         if (aviso != null) aviso.setVisibility(View.GONE);
-        notaBso = null;
         items.clear();
         desplazar.cancelarAnim();
         desplazar.scrollTo(0, 0);
@@ -229,7 +275,7 @@ public class OpcionesActivity extends Activity {
             t.setBackground(Estilo.pestana(this, activa));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccion = n; filaIndice = 0; mostrar(); });
+            t.setOnClickListener(v -> { seccion = n; vistaJuego = 0; filaIndice = 0; mostrar(); });
             t.setFocusable(false);
             pestanas.addView(t, tp);
         }
@@ -237,30 +283,33 @@ public class OpcionesActivity extends Activity {
         filas.removeAllViews();
         final Context c = this;
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int sw = Math.max(dm.widthPixels, dm.heightPixels);
-        int sh = Math.min(dm.widthPixels, dm.heightPixels);
 
         switch (seccion) {
             case SEC_JUEGO: {
-                botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> {
-                    Ajustes.limpiarUltimoError(c);
-                    Ajustes.iniciarTrace(c, "00: Opciones -> startActivity(JuegoActivity)");
-                    MusicaLanzador.parar();
-                    startActivity(new Intent(this, JuegoActivity.class));
-                    finish();
-                });
-                fila(Idioma.t(c, "Modo seguro (sin hooks)"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.safeMode(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setSafeMode(c, v == 1); }
-                });
-                botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
-                        () -> startActivity(new Intent(this, BackupActivity.class)));
-                botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
-                        confirmarRestablecer(true, () -> {
-                            Ajustes.restablecerTodo(c);
-                            MusicaLanzador.actualizar(c);
-                        }, "Todos los ajustes restablecidos."));
-                nota("Mardestrella v" + Ajustes.VERSION + "  ·  " + Ajustes.resumenResolucion(c, sw, sh));
+                if (vistaJuego == 1) {
+                    pintarSelectorCarga();
+                } else {
+                    botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> lanzarJuego(-1));
+                    botonAccion(Idioma.t(c, "⚡  Inicio rápido (última partida)"), false, () -> {
+                        if (!Ajustes.tienePartidasGuardadas(c)) {
+                            mostrarAviso(Idioma.t(c, "No hay partidas guardadas todavía."));
+                            return;
+                        }
+                        lanzarJuego(0);
+                    });
+                    botonAccion(Idioma.t(c, "📂  Cargar partida"), false, () -> {
+                        vistaJuego = 1;
+                        filaIndice = 0;
+                        mostrar();
+                    });
+                    botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
+                            () -> startActivity(new Intent(this, BackupActivity.class)));
+                    botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
+                            confirmarRestablecer(true, () -> {
+                                Ajustes.restablecerTodo(c);
+                                MusicaLanzador.actualizar(c);
+                            }, "Todos los ajustes restablecidos."));
+                }
                 break;
             }
 
@@ -278,12 +327,7 @@ public class OpcionesActivity extends Activity {
                     public void poner(int v) {
                         Ajustes.setMusicaLanzador(c, v == 1);
                         MusicaLanzador.actualizar(c);
-                        if (notaBso != null) notaBso.setText(MusicaLanzador.estado(c));
                     }
-                });
-                fila(Idioma.t(c, "Modo seguro (sin hooks)"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.safeMode(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setSafeMode(c, v == 1); }
                 });
                 botonAccion(Idioma.t(c, "🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)"), false, () -> {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -303,27 +347,19 @@ public class OpcionesActivity extends Activity {
                             Ajustes.restablecerSistema(c);
                             MusicaLanzador.actualizar(c);
                         }, "Ajustes de la sección restablecidos."));
-                notaBso = nota(MusicaLanzador.estado(c));
                 break;
             }
 
             case SEC_IMAGEN: {
-                final TextView[] resPreview = new TextView[1];
                 fila(Idioma.t(c, "Relación de aspecto"),
                         Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2", "1:1 (Cuadrado)"),
                         new Valor() {
                             public int leer() { return Ajustes.aspectMode(c); }
-                            public void poner(int v) {
-                                Ajustes.setAspectMode(c, v);
-                                if (resPreview[0] != null) resPreview[0].setText(Ajustes.resumenResolucion(c, sw, sh));
-                            }
+                            public void poner(int v) { Ajustes.setAspectMode(c, v); }
                         });
                 fila(Idioma.t(c, "Zoom de cámara"), Idioma.ta(c, Ajustes.FOV_LABELS_ES), new Valor() {
                     public int leer() { return Ajustes.fovIndex(c); }
-                    public void poner(int v) {
-                        Ajustes.setFovIndex(c, v);
-                        if (resPreview[0] != null) resPreview[0].setText(Ajustes.resumenResolucion(c, sw, sh));
-                    }
+                    public void poner(int v) { Ajustes.setFovIndex(c, v); }
                 });
                 fila(Idioma.t(c, "Filtrado de píxel"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
                     public int leer() { return Ajustes.upscalerMode(c); }
@@ -358,7 +394,6 @@ public class OpcionesActivity extends Activity {
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
-                resPreview[0] = nota(Ajustes.resumenResolucion(c, sw, sh) + "  ·  " + Idioma.t(c, "Los cambios se aplican al instante dentro del juego."));
                 break;
             }
 
@@ -390,9 +425,6 @@ public class OpcionesActivity extends Activity {
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
-                nota(Idioma.t(c, "Xbox: botón inferior confirma · Nintendo: botón derecho confirma (A/B y X/Y intercambiados).")
-                        + "\n" + Idioma.t(c, "Oculta los botones en pantalla para consolas portátiles con mando físico.")
-                        + "\n" + JuegoActivity.diagnosticarVibracion(c));
                 break;
             }
 
@@ -563,14 +595,6 @@ public class OpcionesActivity extends Activity {
         filas.addView(b, lp);
     }
 
-    private TextView nota(String msg) {
-        TextView t = Estilo.texto(this, msg, 11.5f, Estilo.TENUE, false);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(Estilo.dp(this, 10), Estilo.dp(this, 6), Estilo.dp(this, 10), Estilo.dp(this, 2));
-        filas.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        return t;
-    }
-
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_PICK_BGM && res == RESULT_OK && data != null && data.getData() != null) {
@@ -602,6 +626,7 @@ public class OpcionesActivity extends Activity {
                 if (now - ultimoAccionMs >= 90L) {
                     ultimoAccionMs = now;
                     seccion = (seccion + (k == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : SECCIONES.length - 1)) % SECCIONES.length;
+                    vistaJuego = 0;
                     filaIndice = 0;
                     mostrar();
                 }
@@ -609,7 +634,7 @@ public class OpcionesActivity extends Activity {
             return true;
         }
         if (k == KeyEvent.KEYCODE_BACK || Ajustes.esBotonCancelar(this, k)) {
-            if (down && primer) finish();
+            if (down && primer) manejarVolver();
             return true;
         }
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_W) {

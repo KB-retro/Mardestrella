@@ -34,17 +34,17 @@ import android.widget.TextView;
 /** Lanzador principal de Mardestrella (patrón visual y navegación de País Coronario). */
 public class LanzadorActivity extends Activity {
     private static final String[] ICONOS = {
-            "icono_jugar", "icono_opciones", "icono_graficos", "icono_backup", "icono_salir"
+            "icono_jugar", "icono_importar", "icono_opciones", "icono_graficos", "icono_backup", "icono_salir"
     };
     private static final String[] NOMBRES = {
-            "Jugar", "Opciones", "Imagen", "Backup", "Salir"
+            "Jugar", "Inicio rápido", "Opciones", "Imagen", "Backup", "Salir"
     };
 
     private FrameLayout raiz;
     private FrameLayout overlayIntro;
     private FrameLayout overlaySalir;
     private Button btnSalirNo, btnSalirSi;
-    private TextView estado, ayuda, txtSalirTitulo, txtSalirMsg, txtSalirAyuda, btnUltimoError;
+    private TextView estado, ayuda, avisoLanzador, txtSalirTitulo, txtSalirMsg, txtSalirAyuda;
     private final ImageButton[] botones = new ImageButton[ICONOS.length];
     private final Estilo.MarcoIconoLanzadorDrawable[] marcos = new Estilo.MarcoIconoLanzadorDrawable[ICONOS.length];
     private int ultimo = 0;
@@ -189,10 +189,10 @@ public class LanzadorActivity extends Activity {
         filaIconos.setClipChildren(false);
         filaIconos.setClipToPadding(false);
 
-        int lado = es11 ? Estilo.dp(this, 56) : (esCuad ? Estilo.dp(this, 60) : Estilo.dp(this, 66));
-        lado = Math.min(lado, Math.round(dm.widthPixels * 0.88f / ICONOS.length) - Estilo.dp(this, es11 ? 10 : 18));
-        int padIc = Math.max(Estilo.dp(this, 7), lado / 5);
-        int margen = es11 ? Estilo.dp(this, 5) : (esCuad ? Estilo.dp(this, 8) : Estilo.dp(this, 11));
+        int lado = es11 ? Estilo.dp(this, 48) : (esCuad ? Estilo.dp(this, 54) : Estilo.dp(this, 62));
+        lado = Math.min(lado, Math.round(dm.widthPixels * 0.90f / ICONOS.length) - Estilo.dp(this, es11 ? 8 : 14));
+        int padIc = Math.max(Estilo.dp(this, 6), lado / 5);
+        int margen = es11 ? Estilo.dp(this, 4) : (esCuad ? Estilo.dp(this, 7) : Estilo.dp(this, 10));
 
         for (int i = 0; i < ICONOS.length; i++) {
             final int idx = i;
@@ -249,17 +249,12 @@ public class LanzadorActivity extends Activity {
         lpBadge.rightMargin = Estilo.dp(this, 16);
         raiz.addView(badge, lpBadge);
 
-        // Píldora discreta de diagnóstico arriba a la izquierda (si la sesión anterior falló)
-        btnUltimoError = Estilo.texto(this, Idioma.t(this, "⚠ Ver diagnóstico"), 11.5f, Color.rgb(255, 230, 150), true);
-        btnUltimoError.setBackground(Estilo.redondeado(Color.argb(215, 76, 22, 22), Estilo.dp(this, 8), Estilo.AMBAR, Estilo.dp(this, 1)));
-        btnUltimoError.setPadding(Estilo.dp(this, 10), Estilo.dp(this, 5), Estilo.dp(this, 10), Estilo.dp(this, 5));
-        btnUltimoError.setFocusable(true);
-        btnUltimoError.setOnClickListener(v -> mostrarUltimoError());
-        btnUltimoError.setVisibility(View.GONE);
-        FrameLayout.LayoutParams lpErr = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        lpErr.topMargin = Estilo.dp(this, 10);
-        lpErr.leftMargin = Estilo.dp(this, 14);
-        raiz.addView(btnUltimoError, lpErr);
+        // Aviso temporal superior centrado (ej. sin partidas guardadas para Inicio rápido)
+        avisoLanzador = Estilo.avisoBanner(this, "");
+        avisoLanzador.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lpAviso = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lpAviso.topMargin = Estilo.dp(this, 14);
+        raiz.addView(avisoLanzador, lpAviso);
 
         construirDialogoSalir();
         setContentView(raiz);
@@ -269,7 +264,7 @@ public class LanzadorActivity extends Activity {
         botones[ultimo].requestFocus();
 
         boolean desdeJuego = getIntent().getBooleanExtra("desde_juego", false);
-        if (!desdeJuego && !Ajustes.introVista(this)) {
+        if (savedInstanceState == null && !desdeJuego) {
             iniciarIntro();
         }
     }
@@ -279,7 +274,7 @@ public class LanzadorActivity extends Activity {
         actividadVisible = true;
         Estilo.pantallaCompleta(this);
         refrescarTextos();
-        actualizarBotonError();
+        actualizarSeleccion();
         if (fondoVivo != null) fondoVivo.iniciar();
         if (!introActiva) {
             MusicaLanzador.entrar(this);
@@ -312,51 +307,31 @@ public class LanzadorActivity extends Activity {
         }
     }
 
-    private void actualizarBotonError() {
-        if (btnUltimoError == null) return;
-        btnUltimoError.setVisibility(Ajustes.hayFalloPendiente(this) ? View.VISIBLE : View.GONE);
-    }
-
-    private void mostrarUltimoError() {
-        if (!Ajustes.hayFalloPendiente(this)) {
-            actualizarBotonError();
-            return;
+    private final Runnable ocultarAvisoLanzador = () -> {
+        if (avisoLanzador != null) {
+            avisoLanzador.animate().alpha(0f).setDuration(220)
+                    .withEndAction(() -> avisoLanzador.setVisibility(View.GONE)).start();
         }
-        String diag = Ajustes.resumenDiagnostico(this);
-        ScrollView sv = new ScrollView(this);
-        TextView tv = Estilo.texto(this, diag, 11f, Estilo.TEXTO, false);
-        tv.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 12), Estilo.dp(this, 16), Estilo.dp(this, 12));
-        tv.setTextIsSelectable(true);
-        sv.addView(tv);
-        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(Idioma.t(this, "Diagnóstico del último arranque"))
-                .setView(sv)
-                .setPositiveButton(Idioma.t(this, "Cerrar"), null)
-                .setNeutralButton(Idioma.t(this, "🛡 Modo seguro"), (d, w) -> {
-                    Ajustes.setSafeMode(this, true);
-                    Ajustes.limpiarUltimoError(this);
-                    Ajustes.iniciarTrace(this, "00: Lanzador (SafeMode) -> startActivity(JuegoActivity)");
-                    actualizarBotonError();
-                    MusicaLanzador.parar();
-                    startActivity(new Intent(this, JuegoActivity.class));
-                })
-                .setNegativeButton(Idioma.t(this, "Borrar aviso"), (d, w) -> {
-                    Ajustes.limpiarUltimoError(this);
-                    Ajustes.limpiarTrace(this);
-                    actualizarBotonError();
-                })
-                .create();
-        dlg.setOnDismissListener(d -> Estilo.pantallaCompleta(this));
-        dlg.show();
+    };
+
+    private void mostrarAviso(String msg) {
+        if (avisoLanzador == null) return;
+        handler.removeCallbacks(ocultarAvisoLanzador);
+        avisoLanzador.setText(msg);
+        avisoLanzador.animate().cancel();
+        avisoLanzador.setAlpha(0f);
+        avisoLanzador.setVisibility(View.VISIBLE);
+        avisoLanzador.bringToFront();
+        avisoLanzador.animate().alpha(1f).setDuration(180).start();
+        handler.postDelayed(ocultarAvisoLanzador, 2800L);
     }
 
     private void refrescarTextos() {
         for (int i = 0; i < botones.length; i++) {
             if (botones[i] != null) botones[i].setContentDescription(Idioma.t(this, NOMBRES[i]));
         }
-        if (estado != null) estado.setText(Idioma.t(this, NOMBRES[ultimo]));
+        actualizarSeleccion();
         if (ayuda != null) ayuda.setText(Ajustes.ayudaLanzador(this));
-        if (btnUltimoError != null) btnUltimoError.setText(Idioma.t(this, "⚠ Ver diagnóstico"));
         if (txtSalirTitulo != null) txtSalirTitulo.setText(Idioma.t(this, "¿Quieres salir?"));
         if (txtSalirMsg != null) txtSalirMsg.setText(Idioma.t(this, "Se cerrará el lanzador de Mardestrella."));
         if (btnSalirNo != null) btnSalirNo.setText(Idioma.t(this, "No"));
@@ -369,7 +344,17 @@ public class LanzadorActivity extends Activity {
             if (marcos[i] != null) marcos[i].setSeleccionado(i == ultimo);
         }
         if (estado != null && ultimo >= 0 && ultimo < NOMBRES.length) {
-            estado.setText(Idioma.t(this, NOMBRES[ultimo]));
+            if (ultimo == 1) {
+                java.io.File sav = Ajustes.buscarArchivoRanura(this, 0);
+                if (sav != null) {
+                    String f = Ajustes.fechaArchivo(sav);
+                    estado.setText(Idioma.t(this, "Inicio rápido") + (f.isEmpty() ? "" : " · " + f));
+                } else {
+                    estado.setText(Idioma.t(this, "Inicio rápido (sin partidas)"));
+                }
+            } else {
+                estado.setText(Idioma.t(this, NOMBRES[ultimo]));
+            }
         }
     }
 
@@ -377,23 +362,35 @@ public class LanzadorActivity extends Activity {
         ultimo = n;
         actualizarSeleccion();
         switch (n) {
-            case 0:
+            case 0: // Jugar normal
+                Ajustes.setPendingQuickLoad(this, -1);
                 Ajustes.limpiarUltimoError(this);
                 Ajustes.iniciarTrace(this, "00: Lanzador -> startActivity(JuegoActivity)");
                 MusicaLanzador.parar();
                 startActivity(new Intent(this, JuegoActivity.class));
                 break;
-            case 1:
+            case 1: // Inicio rápido (última partida)
+                if (!Ajustes.tienePartidasGuardadas(this)) {
+                    mostrarAviso(Idioma.t(this, "No hay partidas guardadas todavía."));
+                    return;
+                }
+                Ajustes.setPendingQuickLoad(this, 0);
+                Ajustes.limpiarUltimoError(this);
+                Ajustes.iniciarTrace(this, "00: Lanzador (QuickLoad) -> startActivity(JuegoActivity)");
+                MusicaLanzador.parar();
+                startActivity(new Intent(this, JuegoActivity.class).putExtra("quick_load_slot", 0));
+                break;
+            case 2: // Opciones
                 startActivity(new Intent(this, OpcionesActivity.class));
                 break;
-            case 2:
+            case 3: // Imagen
                 startActivity(new Intent(this, OpcionesActivity.class)
                         .putExtra(OpcionesActivity.SECCION, OpcionesActivity.SEC_IMAGEN));
                 break;
-            case 3:
+            case 4: // Backup
                 startActivity(new Intent(this, BackupActivity.class));
                 break;
-            default:
+            default: // Salir
                 mostrarDialogoSalir();
                 break;
         }
@@ -492,8 +489,20 @@ public class LanzadorActivity extends Activity {
 
             TextureView tv = new TextureView(this);
             overlayIntro.addView(tv, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+
+            if (introSaltable) {
+                TextView saltar = Estilo.texto(this, Idioma.t(this, "Ⓑ Saltar"), 12, Estilo.TEXTO, true);
+                saltar.setBackground(Estilo.redondeado(Color.argb(180, 10, 15, 30), Estilo.dp(this, 14), Estilo.AMBAR, Estilo.dp(this, 1)));
+                saltar.setPadding(Estilo.dp(this, 12), Estilo.dp(this, 5), Estilo.dp(this, 12), Estilo.dp(this, 5));
+                saltar.setOnClickListener(v -> cerrarIntro(false));
+                FrameLayout.LayoutParams lpSaltar = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+                lpSaltar.rightMargin = Estilo.dp(this, 16);
+                lpSaltar.bottomMargin = Estilo.dp(this, 14);
+                overlayIntro.addView(saltar, lpSaltar);
+            }
+
             raiz.addView(overlayIntro, new FrameLayout.LayoutParams(-1, -1));
-            handler.postDelayed(introTimeout, 12000L);
+            handler.postDelayed(introTimeout, 18000L);
 
             tv.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
@@ -547,7 +556,8 @@ public class LanzadorActivity extends Activity {
         boolean primer = event.getRepeatCount() == 0;
 
         if (introActiva) {
-            if (down && (introSaltable || Ajustes.esBotonConfirmar(this, kc) || kc == KeyEvent.KEYCODE_BUTTON_START)) {
+            if (down && primer && introSaltable
+                    && (kc == KeyEvent.KEYCODE_BUTTON_B || Ajustes.esBotonCancelar(this, kc) || kc == KeyEvent.KEYCODE_BACK)) {
                 cerrarIntro(false);
             }
             return true;

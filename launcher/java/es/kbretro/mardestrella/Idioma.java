@@ -123,12 +123,27 @@ final class Idioma {
         // Opciones - Controles
         EN.put("Controles táctiles", "Touch controls");
         EN.put("Disposición de mando", "Controller layout");
+        EN.put("Nintendo (Estándar RG477M)", "Nintendo (RG477M Standard)");
+        EN.put("Xbox (A/B y X/Y intercambiados)", "Xbox (A/B & X/Y swapped)");
         EN.put("Xbox (A abajo / B der.)", "Xbox (A bottom / B right)");
         EN.put("Nintendo (A der. / B abajo)", "Nintendo (A right / B bottom)");
-        EN.put("Xbox: botón inferior confirma · Nintendo: botón derecho confirma (A/B y X/Y intercambiados).", "Xbox: bottom button confirms · Nintendo: right button confirms (A/B & X/Y swapped).");
         EN.put("Vibración", "Vibration");
         EN.put("📳  Probar vibración", "📳  Test vibration");
-        EN.put("Oculta los botones en pantalla para consolas portátiles con mando físico.", "Hides on-screen buttons for handhelds with physical controls.");
+
+        // Guardado / Carga / Inicio rápido / Intro
+        EN.put("Inicio rápido", "Quick Load");
+        EN.put("Inicio rápido (sin partidas)", "Quick Load (no saves)");
+        EN.put("⚡  Inicio rápido (última partida)", "⚡  Quick Load (latest save)");
+        EN.put("💾  Guardar partida", "💾  Save game");
+        EN.put("📂  Cargar partida", "📂  Load game");
+        EN.put("Guardado rápido (Autoguardado)", "Quick Save (Autosave)");
+        EN.put("Última partida", "Latest save");
+        EN.put("Ranura", "Slot");
+        EN.put("Vacía", "Empty");
+        EN.put("Esta ranura está vacía.", "This slot is empty.");
+        EN.put("No hay partidas guardadas todavía.", "No save files found yet.");
+        EN.put("↩  Volver", "↩  Back");
+        EN.put("Ⓑ Saltar", "Ⓑ Skip");
 
         // Restablecer
         EN.put("↺  Restablecer esta sección", "↺  Reset this section");

@@ -54,6 +54,8 @@ public class BackupActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         panel.setBackground(Estilo.panel(this));
+        panel.setClipChildren(false);
+        panel.setClipToPadding(false);
         Estilo.aplicarPaddingPanel(panel, this);
 
         TextView titulo = Estilo.texto(this, Idioma.t(this, "Copias de seguridad"), 19, Estilo.AMBAR, true);
@@ -101,8 +103,7 @@ public class BackupActivity extends Activity {
         botones = new Button[] { btnExp, btnImp, btnVolver };
 
         LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(-1, -2);
-        lpBtn.topMargin = Estilo.dp(this, 6);
-        lpBtn.bottomMargin = Estilo.dp(this, 6);
+        lpBtn.setMargins(Estilo.dp(this, 10), Estilo.dp(this, 6), Estilo.dp(this, 10), Estilo.dp(this, 6));
         panel.addView(btnExp, lpBtn);
         panel.addView(btnImp, lpBtn);
         panel.addView(btnVolver, lpBtn);

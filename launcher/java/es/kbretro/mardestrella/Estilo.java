@@ -89,21 +89,21 @@ final class Estilo {
         if (esPantallaCuadrada(c)) {
             if (compacto) {
                 return new int[] {
-                        Math.min(dp(c, 520), Math.round(w * 0.88f)),
-                        Math.min(dp(c, 450), Math.round(h * 0.88f))
+                        Math.min(dp(c, 540), Math.round(w * 0.91f)),
+                        Math.min(dp(c, 455), Math.round(h * 0.89f))
                 };
             }
-            return new int[] { Math.round(w * 0.92f), Math.round(h * 0.90f) };
+            return new int[] { Math.round(w * 0.94f), Math.round(h * 0.91f) };
         }
         if (compacto) {
             return new int[] {
-                    Math.min(dp(c, 580), Math.round(w * 0.76f)),
-                    Math.min(dp(c, 420), Math.round(h * 0.88f))
+                    Math.min(dp(c, 610), Math.round(w * 0.80f)),
+                    Math.min(dp(c, 430), Math.round(h * 0.89f))
             };
         }
         return new int[] {
-                Math.min(dp(c, 740), Math.round(w * 0.84f)),
-                Math.min(dp(c, 460), Math.round(h * 0.90f))
+                Math.min(dp(c, 760), Math.round(w * 0.86f)),
+                Math.min(dp(c, 465), Math.round(h * 0.90f))
         };
     }
 
@@ -574,7 +574,7 @@ final class Estilo {
                 gd.setStroke(dp(view.getContext(), 2f), Color.rgb(255, 240, 186));
             }
         }
-        view.animate().scaleX(has ? 1.025f : 1f).scaleY(has ? 1.025f : 1f).setDuration(90).start();
+        view.animate().scaleX(has ? 1.015f : 1f).scaleY(has ? 1.015f : 1f).setDuration(90).start();
     }
 
     static void foco(View v, int radiusDp, Runnable alEnfocar) {
@@ -655,6 +655,8 @@ final class Estilo {
             setOverScrollMode(OVER_SCROLL_NEVER);
             setFocusable(false);
             setFillViewport(false);
+            setClipChildren(false);
+            setClipToPadding(false);
         }
 
         void cancelarAnim() {

@@ -19,6 +19,7 @@ JavaVM* g_jvm = nullptr;
 jclass g_juegoClass = nullptr;
 jmethodID g_midVibrar = nullptr;
 jmethodID g_midDetenerVibra = nullptr;
+jmethodID g_midMostrarAviso = nullptr;
 
 void ClearExceptionIfAny(JNIEnv* env) {
     if (env && env->ExceptionCheck()) {
@@ -26,7 +27,7 @@ void ClearExceptionIfAny(JNIEnv* env) {
     }
 }
 
-void CacheVibrationMethods(JNIEnv* env) {
+void CacheJuegoMethods(JNIEnv* env) {
     if (!env || g_juegoClass) return;
     jclass local = env->FindClass("es/kbretro/mardestrella/JuegoActivity");
     ClearExceptionIfAny(env);
@@ -39,9 +40,12 @@ void CacheVibrationMethods(JNIEnv* env) {
     ClearExceptionIfAny(env);
     g_midDetenerVibra = env->GetStaticMethodID(g_juegoClass, "detenerVibracion", "()V");
     ClearExceptionIfAny(env);
-    LOGI("Cached vibration JNI methods: vibrar=%p detener=%p",
+    g_midMostrarAviso = env->GetStaticMethodID(g_juegoClass, "mostrarAvisoJuego", "(Ljava/lang/String;)V");
+    ClearExceptionIfAny(env);
+    LOGI("Cached JuegoActivity JNI methods: vibrar=%p detener=%p aviso=%p",
          reinterpret_cast<void*>(g_midVibrar),
-         reinterpret_cast<void*>(g_midDetenerVibra));
+         reinterpret_cast<void*>(g_midDetenerVibra),
+         reinterpret_cast<void*>(g_midMostrarAviso));
 }
 
 JNIEnv* GetJniEnv(bool& attachedOut) {
@@ -90,6 +94,22 @@ void StopVibration() {
     }
 }
 
+void ShowGameToast(const char* msg) {
+    if (!g_juegoClass || !g_midMostrarAviso || !msg) return;
+    bool attached = false;
+    JNIEnv* env = GetJniEnv(attached);
+    if (!env) return;
+    jstring jmsg = env->NewStringUTF(msg);
+    if (jmsg) {
+        env->CallStaticVoidMethod(g_juegoClass, g_midMostrarAviso, jmsg);
+        env->DeleteLocalRef(jmsg);
+    }
+    ClearExceptionIfAny(env);
+    if (attached && g_jvm) {
+        g_jvm->DetachCurrentThread();
+    }
+}
+
 } // namespace jni_bridge
 
 extern "C" {
@@ -102,7 +122,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 
 JNIEXPORT void JNICALL
 Java_es_kbretro_mardestrella_MardestrellaBridge_nativeInit(JNIEnv* env, jclass, jstring jConfigPath) {
-    CacheVibrationMethods(env);
+    CacheJuegoMethods(env);
     if (jConfigPath) {
         const char* utf = env->GetStringUTFChars(jConfigPath, nullptr);
         if (utf) {
@@ -157,6 +177,24 @@ JNIEXPORT jstring JNICALL
 Java_es_kbretro_mardestrella_MardestrellaBridge_nativeGetStatus(JNIEnv* env, jclass) {
     const std::string st = hooks::Status();
     return env->NewStringUTF(st.c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeSetQuickLoad(JNIEnv*, jclass, jint slot) {
+    config::g.pendingQuickLoad.store(slot, std::memory_order_release);
+    LOGI("Queued startup quick-load slot=%d", slot);
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeQuickSave(JNIEnv*, jclass, jint slot) {
+    config::g.pendingSaveSlot.store(slot, std::memory_order_release);
+    LOGI("Queued in-game save slot=%d", slot);
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeQuickLoadInGame(JNIEnv*, jclass, jint slot) {
+    config::g.pendingInGameLoadSlot.store(slot, std::memory_order_release);
+    LOGI("Queued in-game load slot=%d", slot);
 }
 
 } // extern "C"

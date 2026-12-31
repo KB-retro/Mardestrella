@@ -38,6 +38,7 @@ struct Vec2Int {
 namespace jni_bridge {
 void TriggerVibration(float intensity, float durationSec, int motorIndex);
 void StopVibration();
+void ShowGameToast(const char* msg);
 }
 
 namespace {
@@ -126,7 +127,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.8 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.9 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -434,12 +435,169 @@ void HookGameSetResolution(void* self, Vec2Int res, const void* method) {
 
 void InstallRemainingHooksOnMainThread();
 
+// SaveManager / TitleSequenceManager / TitleScreen bridge (Save, Load, Quick-Load)
+std::atomic<void*> g_saveManager{nullptr};
+std::atomic<void*> g_titleSeqMgr{nullptr};
+std::atomic<bool> g_saveDataReady{false};
+std::atomic<int> g_titleReadyFrames{0};
+
+uint8_t (*fnSaveMgrCanSave)(void* self, const void* method) = nullptr;
+uint8_t (*fnSaveMgrAutoSave)(void* self, const void* method) = nullptr;
+uint8_t (*fnSaveMgrSaveLoaded)(void* self, const void* method) = nullptr;
+void* (*fnSaveMgrSaveToSlot)(void* self, int32_t targetIndex, const void* method) = nullptr;
+void* (*fnSaveMgrGetSlot)(void* self, int32_t slotIndex, const void* method) = nullptr;
+void* (*fnSaveMgrGetMostRecent)(void* self, uint8_t includeAutoSaves, const void* method) = nullptr;
+uint8_t (*fnSaveMgrCanContinue)(void* self, const void* method) = nullptr;
+
+void (*fnTitleSeqContinueSaveFile)(void* saveSlot, const void* method) = nullptr;
+void (*fnTitleSeqOnContinue)(void* self, const void* method) = nullptr;
+
+void (*origSaveMgrOnInitDone)(void* self, const void* method) = nullptr;
+void (*origSaveMgrLoadData)(void* self, const void* method) = nullptr;
+uint8_t (*origSaveMgrCanSave)(void* self, const void* method) = nullptr;
+uint8_t (*origSaveMgrCanContinue)(void* self, const void* method) = nullptr;
+void (*origTitleSeqOnTitleLoaded)(void* self, const void* method) = nullptr;
+void (*origTitleSeqOnSaveLoaded)(void* self, const void* method) = nullptr;
+void (*origTitleSeqOnDestroy)(void* self, const void* method) = nullptr;
+void (*origTitleScreenUpdate)(void* self, const void* method) = nullptr;
+
+void HookSaveMgrOnInitDone(void* self, const void* method) {
+    if (self) g_saveManager.store(self, std::memory_order_relaxed);
+    origSaveMgrOnInitDone(self, method);
+    g_saveDataReady.store(true, std::memory_order_release);
+}
+
+void HookSaveMgrLoadData(void* self, const void* method) {
+    if (self) g_saveManager.store(self, std::memory_order_relaxed);
+    origSaveMgrLoadData(self, method);
+}
+
+uint8_t HookSaveMgrCanSave(void* self, const void* method) {
+    if (self) g_saveManager.store(self, std::memory_order_relaxed);
+    return origSaveMgrCanSave(self, method);
+}
+
+uint8_t HookSaveMgrCanContinue(void* self, const void* method) {
+    if (self) {
+        g_saveManager.store(self, std::memory_order_relaxed);
+        g_saveDataReady.store(true, std::memory_order_release);
+    }
+    return origSaveMgrCanContinue(self, method);
+}
+
+void HookTitleSeqOnTitleLoaded(void* self, const void* method) {
+    if (self) {
+        g_titleSeqMgr.store(self, std::memory_order_relaxed);
+        g_titleReadyFrames.store(1, std::memory_order_release);
+    }
+    origTitleSeqOnTitleLoaded(self, method);
+}
+
+void HookTitleSeqOnSaveLoaded(void* self, const void* method) {
+    if (self) g_titleSeqMgr.store(self, std::memory_order_relaxed);
+    g_saveDataReady.store(true, std::memory_order_release);
+    origTitleSeqOnSaveLoaded(self, method);
+}
+
+void HookTitleSeqOnDestroy(void* self, const void* method) {
+    if (self && g_titleSeqMgr.load(std::memory_order_relaxed) == self) {
+        g_titleSeqMgr.store(nullptr, std::memory_order_relaxed);
+        g_titleReadyFrames.store(0, std::memory_order_release);
+    }
+    origTitleSeqOnDestroy(self, method);
+}
+
+void TriggerLoadSlot(int req) {
+    void* sm = g_saveManager.load(std::memory_order_relaxed);
+    void* tsm = g_titleSeqMgr.load(std::memory_order_relaxed);
+    if (IsUnityObjectAlive(sm) && fnTitleSeqContinueSaveFile) {
+        void* slot = nullptr;
+        if (req >= 1 && fnSaveMgrGetSlot) {
+            slot = fnSaveMgrGetSlot(sm, req - 1, nullptr);
+        }
+        if (!slot && fnSaveMgrGetMostRecent) {
+            slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
+        }
+        if (slot) {
+            LOGI("Triggering ContinueSaveFile for req=%d", req);
+            fnTitleSeqContinueSaveFile(slot, nullptr);
+            jni_bridge::ShowGameToast("Cargando partida…");
+            return;
+        }
+    }
+    if (req == 0 && IsUnityObjectAlive(tsm) && fnTitleSeqOnContinue) {
+        LOGI("Fallback to TitleSequenceManager.OnContinueSelected");
+        fnTitleSeqOnContinue(tsm, nullptr);
+        jni_bridge::ShowGameToast("Cargando partida…");
+        return;
+    }
+    jni_bridge::ShowGameToast("No se encontraron partidas guardadas.");
+}
+
+void HookTitleScreenUpdate(void* self, const void* method) {
+    origTitleScreenUpdate(self, method);
+    const int pending = config::g.pendingQuickLoad.load(std::memory_order_acquire);
+    if (pending < 0 || !g_saveDataReady.load(std::memory_order_acquire)) return;
+    const int frames = g_titleReadyFrames.fetch_add(1, std::memory_order_relaxed);
+    if (frames < 15) return;
+    const int req = config::g.pendingQuickLoad.exchange(-1, std::memory_order_acq_rel);
+    if (req >= 0) {
+        TriggerLoadSlot(req);
+    }
+}
+
+void ProcessSaveLoadRequests() {
+    const int saveReq = config::g.pendingSaveSlot.exchange(-2, std::memory_order_acq_rel);
+    if (saveReq != -2) {
+        void* sm = g_saveManager.load(std::memory_order_relaxed);
+        if (!IsUnityObjectAlive(sm)) {
+            jni_bridge::ShowGameToast("Cargando gestor de guardado… inténtalo de nuevo.");
+        } else if (fnSaveMgrCanSave && !fnSaveMgrCanSave(sm, nullptr)) {
+            jni_bridge::ShowGameToast("No se puede guardar ahora (combate o cinemática).");
+        } else {
+            bool ok = false;
+            if (saveReq < 0) {
+                if (fnSaveMgrAutoSave) ok = fnSaveMgrAutoSave(sm, nullptr) != 0;
+                if (!ok && fnSaveMgrSaveLoaded) ok = fnSaveMgrSaveLoaded(sm, nullptr) != 0;
+            } else if (fnSaveMgrSaveToSlot) {
+                void* res = fnSaveMgrSaveToSlot(sm, saveReq, nullptr);
+                ok = (res != nullptr);
+            }
+            jni_bridge::ShowGameToast(ok ? "Partida guardada correctamente." : "No se pudo guardar en este momento.");
+            LOGI("QuickSave req=%d ok=%d", saveReq, ok ? 1 : 0);
+        }
+    }
+
+    const int loadReq = config::g.pendingInGameLoadSlot.exchange(-1, std::memory_order_acq_rel);
+    if (loadReq >= 0) {
+        void* sm = g_saveManager.load(std::memory_order_relaxed);
+        if (!IsUnityObjectAlive(sm) || !fnTitleSeqContinueSaveFile) {
+            jni_bridge::ShowGameToast("No se pudo acceder a las partidas guardadas.");
+        } else {
+            void* slot = nullptr;
+            if (loadReq == 0) {
+                if (fnSaveMgrGetMostRecent) slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
+            } else if (fnSaveMgrGetSlot) {
+                slot = fnSaveMgrGetSlot(sm, loadReq - 1, nullptr);
+            }
+            if (slot != nullptr) {
+                fnTitleSeqContinueSaveFile(slot, nullptr);
+                jni_bridge::ShowGameToast("Cargando partida…");
+                LOGI("InGameLoad req=%d triggered", loadReq);
+            } else {
+                jni_bridge::ShowGameToast("Esta ranura está vacía.");
+            }
+        }
+    }
+}
+
 void HookMobileLateUpdate(void* self, const void* method) {
     if (!g_mainHooksInstalled.exchange(true)) {
         InstallRemainingHooksOnMainThread();
     }
     ApplyFpsIfNeeded();
     ApplyUrpSettingsIfNeeded();
+    ProcessSaveLoadRequests();
     if (self) {
         if (g_hasMobileMinAR) FieldAt<Vec2>(self, g_offMobileMinAR) = {1.0f, 2.0f};
         if (g_hasMobileMaxAR) FieldAt<Vec2>(self, g_offMobileMaxAR) = {4.0f, 1.0f};
@@ -779,6 +937,33 @@ void InstallRemainingHooksOnMainThread() {
     }
     if (auto* cls = il2cpp::FindClass("", "HapticManager")) {
         HookFn(il2cpp::FindMethodPtr(cls, "Vibrate", 1), HookHapticVibrate, &origHapticVibrate, "HapticManager.Vibrate");
+    }
+
+    // 11. Save / Load / Quick-Load bridge (SaveManager, TitleSequenceManager, TitleScreen)
+    if (auto* cls = il2cpp::FindClass("", "SaveManager")) {
+        fnSaveMgrCanSave = reinterpret_cast<decltype(fnSaveMgrCanSave)>(il2cpp::FindMethodPtr(cls, "CanSave", 0));
+        fnSaveMgrAutoSave = reinterpret_cast<decltype(fnSaveMgrAutoSave)>(il2cpp::FindMethodPtr(cls, "AutoSave", 0));
+        fnSaveMgrSaveLoaded = reinterpret_cast<decltype(fnSaveMgrSaveLoaded)>(il2cpp::FindMethodPtr(cls, "SaveLoadedSaveSlot", 0));
+        fnSaveMgrSaveToSlot = reinterpret_cast<decltype(fnSaveMgrSaveToSlot)>(il2cpp::FindMethodPtr(cls, "SaveLoadedSaveToSlotIndex", 1));
+        fnSaveMgrGetSlot = reinterpret_cast<decltype(fnSaveMgrGetSlot)>(il2cpp::FindMethodPtr(cls, "GetSaveSlot", 1));
+        fnSaveMgrGetMostRecent = reinterpret_cast<decltype(fnSaveMgrGetMostRecent)>(il2cpp::FindMethodPtr(cls, "GetMostRecentSaveSlot", 1));
+        fnSaveMgrCanContinue = reinterpret_cast<decltype(fnSaveMgrCanContinue)>(il2cpp::FindMethodPtr(cls, "CanUseContinue", 0));
+
+        HookFn(il2cpp::FindMethodPtr(cls, "OnInitialSaveDataLoadingDone", 0), HookSaveMgrOnInitDone, &origSaveMgrOnInitDone, "SaveManager.OnInitialSaveDataLoadingDone");
+        HookFn(il2cpp::FindMethodPtr(cls, "LoadSaveData", 0), HookSaveMgrLoadData, &origSaveMgrLoadData, "SaveManager.LoadSaveData");
+        HookFn(reinterpret_cast<void*>(fnSaveMgrCanSave), HookSaveMgrCanSave, &origSaveMgrCanSave, "SaveManager.CanSave");
+        HookFn(reinterpret_cast<void*>(fnSaveMgrCanContinue), HookSaveMgrCanContinue, &origSaveMgrCanContinue, "SaveManager.CanUseContinue");
+    }
+    if (auto* cls = il2cpp::FindClass("", "TitleSequenceManager")) {
+        fnTitleSeqContinueSaveFile = reinterpret_cast<decltype(fnTitleSeqContinueSaveFile)>(il2cpp::FindMethodPtr(cls, "ContinueSaveFile", 1));
+        fnTitleSeqOnContinue = reinterpret_cast<decltype(fnTitleSeqOnContinue)>(il2cpp::FindMethodPtr(cls, "OnContinueSelected", 0));
+
+        HookFn(il2cpp::FindMethodPtr(cls, "OnTitleScreenLoadingDone", 0), HookTitleSeqOnTitleLoaded, &origTitleSeqOnTitleLoaded, "TitleSequenceManager.OnTitleScreenLoadingDone");
+        HookFn(il2cpp::FindMethodPtr(cls, "SaveManager_OnSaveDataLoaded", 0), HookTitleSeqOnSaveLoaded, &origTitleSeqOnSaveLoaded, "TitleSequenceManager.SaveManager_OnSaveDataLoaded");
+        HookFn(il2cpp::FindMethodPtr(cls, "OnDestroy", 0), HookTitleSeqOnDestroy, &origTitleSeqOnDestroy, "TitleSequenceManager.OnDestroy");
+    }
+    if (auto* cls = il2cpp::FindClass("", "TitleScreen")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "Update", 0), HookTitleScreenUpdate, &origTitleScreenUpdate, "TitleScreen.Update");
     }
 
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());

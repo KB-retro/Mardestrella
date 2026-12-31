@@ -66,12 +66,13 @@ public final class ApkZipPatcher {
 
     private static final String WEM_BASE = "assets/Audio/GeneratedSoundBanks/Android/Media/";
     private static final String[] TITLE_WEM_CANDIDATES = {
-        WEM_BASE + "417355135.wem",  // titlescreen_Sun_140.wav
+        WEM_BASE + "367955830.wem",  // SolsticeWarriors_136_Loop.wav (76.8s iconic looping melody)
+        WEM_BASE + "621347577.wem",  // Mooncradle_Loop_137.wav (54.3s seamless melody loop)
+        WEM_BASE + "274910670.wem",  // Mooncradle_Night_137_Loop.wav
+        WEM_BASE + "335891296.wem",  // SolsticeShrine_120_Day.wav
         WEM_BASE + "70369920.wem",   // SoS-Title Screen 140 1barIntro 4.wav
-        WEM_BASE + "1056035866.wem", // titlescreen_Moon_140.wav
-        WEM_BASE + "231260169.wem",  // TitleScreenDLC_140.wav
     };
-    private static final String MOON_WEM_PATH = WEM_BASE + "1056035866.wem";
+    private static final String MOON_WEM_PATH = WEM_BASE + "621347577.wem";
 
     public interface ProgressListener {
         void onProgress(String stage, int percent);
