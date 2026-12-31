@@ -4,32 +4,77 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.1";
+    static final String VERSION = "1.0.2";
 
     // Claves
-    private static final String K_ASPECT      = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
-    private static final String K_FOV_IDX     = "fov_idx";            // 0..6 -> 1.00..2.00
-    private static final String K_HIDE_BARS   = "hide_cutscene_bars";
-    private static final String K_IGNORE_SAFE = "ignore_safe_area";
-    private static final String K_STRETCH     = "pixel_stretch";
-    private static final String K_FPS         = "target_fps";         // 30 / 60 / 120
-    private static final String K_TOUCH       = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
-    private static final String K_VIBRACION   = "vibracion";
-    private static final String K_FPS_COUNTER = "fps_counter";
-    private static final String K_MUSICA      = "musica_lanzador";
-    private static final String K_BSO_URI     = "bso_uri";
-    private static final String K_LANGUAGE    = "language";           // 0=Auto, 1=ES, 2=EN
-    private static final String K_INTRO_VISTA = "intro_vista";
+    private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
+    private static final String K_FOV_IDX       = "fov_idx";            // 0..6 -> 1.00..2.00
+    private static final String K_HIDE_BARS     = "hide_cutscene_bars";
+    private static final String K_IGNORE_SAFE   = "ignore_safe_area";
+    private static final String K_STRETCH       = "pixel_stretch";
+    private static final String K_FPS           = "target_fps";         // 30 / 60 / 120
+    private static final String K_TOUCH         = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
+    private static final String K_VIBRACION     = "vibracion";
+    private static final String K_FPS_COUNTER   = "fps_counter";
+    private static final String K_MUSICA        = "musica_lanzador";
+    private static final String K_BSO_URI       = "bso_uri";
+    private static final String K_LANGUAGE      = "language";           // 0=Auto, 1=ES, 2=EN
+    private static final String K_INTRO_VISTA   = "intro_vista";
+    private static final String K_SAFE_MODE     = "safe_mode";
+
+    // Filtros gráficos y shaders (opciones de País Coronario / Crow Country)
+    private static final String K_VISUAL_FILTER = "visual_filter";      // 0..8
+    private static final String K_CRT           = "crt_enabled";
+    private static final String K_DITHER        = "dither_enabled";
+    private static final String K_UPSCALER      = "upscaler_mode";      // 0..4
+    private static final String K_SHARPNESS     = "sharpness";          // 0..3
+    private static final String K_RES_SCALE     = "res_scale";          // 0..4
 
     static final int[] FOV_X100_VALS = { 100, 110, 120, 135, 150, 175, 200 };
     static final String[] FOV_LABELS = { "1.0x", "1.10x", "1.20x", "1.35x", "1.50x", "1.75x", "2.0x" };
     static final int[] FPS_VALS = { 30, 60, 120 };
+
+    static final String[] FILTROS_ES = {
+            "Original",
+            "PSX Retro (Dither)",
+            "CRT Trinitron",
+            "VHS Terror 1990",
+            "Cine Survival",
+            "Noir (B/N)",
+            "Visión Nocturna",
+            "Colores Vivos",
+            "Líneas de escaneo"
+    };
+
+    static final String[] UPSCALER_ES = {
+            "Desactivado",
+            "FXAA",
+            "AMD CAS (Nitidez)",
+            "AMD FSR 1.0",
+            "FXAA + AMD FSR 1.0"
+    };
+
+    static final String[] NITIDEZ_ES = {
+            "Suave",
+            "Media",
+            "Alta",
+            "Máxima"
+    };
+
+    static final String[] RES_SCALE_ES = {
+            "0.5x (Rápido)",
+            "0.75x (Equilibrado)",
+            "1.0x (Nativa)",
+            "1.25x (Nítido)",
+            "1.5x (Ultra)"
+    };
 
     private Ajustes() {}
 
@@ -48,6 +93,36 @@ final class Ajustes {
         return new File(carpetaDatos(c), "mardestrella.ini");
     }
 
+    static File archivoError(Context c) {
+        return new File(carpetaDatos(c), "mardestrella_last_error.txt");
+    }
+
+    static String leerUltimoError(Context c) {
+        File f = archivoError(c);
+        if (!f.isFile() || f.length() <= 0) return null;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            int max = (int) Math.min(f.length(), 16384L);
+            byte[] buf = new byte[max];
+            int n = 0;
+            while (n < max) {
+                int r = fis.read(buf, n, max - n);
+                if (r <= 0) break;
+                n += r;
+            }
+            String s = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+            return s.isEmpty() ? null : s;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static void limpiarUltimoError(Context c) {
+        try {
+            File f = archivoError(c);
+            if (f.exists()) f.delete();
+        } catch (Throwable ignored) {}
+    }
+
     static void sincronizarIni(Context c) {
         try {
             StringBuilder sb = new StringBuilder();
@@ -59,6 +134,12 @@ final class Ajustes {
             sb.append("pixelStretch=").append(pixelStretch(c) ? 1 : 0).append('\n');
             sb.append("targetFps=").append(targetFps(c)).append('\n');
             sb.append("touchMode=").append(touchMode(c)).append('\n');
+            sb.append("visualFilter=").append(visualFilter(c)).append('\n');
+            sb.append("crtEnabled=").append(crtEnabled(c) ? 1 : 0).append('\n');
+            sb.append("ditherEnabled=").append(ditherEnabled(c) ? 1 : 0).append('\n');
+            sb.append("upscalerMode=").append(upscalerMode(c)).append('\n');
+            sb.append("sharpness=").append(sharpness(c)).append('\n');
+            sb.append("resScaleIdx=").append(resScale(c)).append('\n');
             File out = archivoIni(c);
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
@@ -118,6 +199,71 @@ final class Ajustes {
 
     static boolean introVista(Context c) { return prefs(c).getBoolean(K_INTRO_VISTA, false); }
     static void setIntroVista(Context c, boolean v) { prefs(c).edit().putBoolean(K_INTRO_VISTA, v).apply(); }
+
+    static boolean safeMode(Context c) { return prefs(c).getBoolean(K_SAFE_MODE, false); }
+    static void setSafeMode(Context c, boolean v) { prefs(c).edit().putBoolean(K_SAFE_MODE, v).apply(); }
+
+    static int visualFilter(Context c) { return Math.max(0, Math.min(FILTROS_ES.length - 1, prefs(c).getInt(K_VISUAL_FILTER, 0))); }
+    static void setVisualFilter(Context c, int v) { putInt(c, K_VISUAL_FILTER, Math.max(0, Math.min(FILTROS_ES.length - 1, v))); }
+
+    static boolean crtEnabled(Context c) { return prefs(c).getBoolean(K_CRT, false); }
+    static void setCrtEnabled(Context c, boolean v) { putBool(c, K_CRT, v); }
+
+    static boolean ditherEnabled(Context c) { return prefs(c).getBoolean(K_DITHER, false); }
+    static void setDitherEnabled(Context c, boolean v) { putBool(c, K_DITHER, v); }
+
+    static int upscalerMode(Context c) { return Math.max(0, Math.min(UPSCALER_ES.length - 1, prefs(c).getInt(K_UPSCALER, 0))); }
+    static void setUpscalerMode(Context c, int v) { putInt(c, K_UPSCALER, Math.max(0, Math.min(UPSCALER_ES.length - 1, v))); }
+
+    static int sharpness(Context c) { return Math.max(0, Math.min(NITIDEZ_ES.length - 1, prefs(c).getInt(K_SHARPNESS, 1))); }
+    static void setSharpness(Context c, int v) { putInt(c, K_SHARPNESS, Math.max(0, Math.min(NITIDEZ_ES.length - 1, v))); }
+
+    static int resScale(Context c) { return Math.max(0, Math.min(RES_SCALE_ES.length - 1, prefs(c).getInt(K_RES_SCALE, 2))); }
+    static void setResScale(Context c, int v) { putInt(c, K_RES_SCALE, Math.max(0, Math.min(RES_SCALE_ES.length - 1, v))); }
+
+    // Restablecimiento por sección
+    static void restablecerSistema(Context c) {
+        prefs(c).edit()
+                .putInt(K_LANGUAGE, 0)
+                .putBoolean(K_FPS_COUNTER, false)
+                .putBoolean(K_MUSICA, true)
+                .putString(K_BSO_URI, "")
+                .putBoolean(K_SAFE_MODE, false)
+                .apply();
+        sincronizarIni(c);
+    }
+
+    static void restablecerImagen(Context c) {
+        prefs(c).edit()
+                .putInt(K_ASPECT, 0)
+                .putInt(K_FOV_IDX, 0)
+                .putBoolean(K_HIDE_BARS, true)
+                .putBoolean(K_IGNORE_SAFE, true)
+                .putBoolean(K_STRETCH, false)
+                .putInt(K_FPS, 60)
+                .putInt(K_VISUAL_FILTER, 0)
+                .putBoolean(K_CRT, false)
+                .putBoolean(K_DITHER, false)
+                .putInt(K_UPSCALER, 0)
+                .putInt(K_SHARPNESS, 1)
+                .putInt(K_RES_SCALE, 2)
+                .apply();
+        sincronizarIni(c);
+    }
+
+    static void restablecerControles(Context c) {
+        prefs(c).edit()
+                .putInt(K_TOUCH, 0)
+                .putBoolean(K_VIBRACION, true)
+                .apply();
+        sincronizarIni(c);
+    }
+
+    static void restablecerTodo(Context c) {
+        restablecerSistema(c);
+        restablecerImagen(c);
+        restablecerControles(c);
+    }
 
     /** Calcula la resolución de referencia equivalente según el aspecto y FOV seleccionados. */
     static String resumenResolucion(Context c, int screenW, int screenH) {

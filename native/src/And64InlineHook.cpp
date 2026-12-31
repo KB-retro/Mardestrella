@@ -24,8 +24,49 @@ std::mutex g_pool_mutex;
 uint8_t* g_pool = nullptr;
 std::size_t g_pool_used = 0;
 
-bool IsRetInsn(uint32_t insn) {
-    return (insn & 0xFFFFFC1Fu) == 0xD65F0000u || insn == 0xD65F0BFFu || insn == 0xD65F0FFFu;
+bool IsShortTerminatorInsn(uint32_t insn) {
+    // RET / RETAA / RETAB
+    if ((insn & 0xFFFFFC1Fu) == 0xD65F0000u || insn == 0xD65F0BFFu || insn == 0xD65F0FFFu) {
+        return true;
+    }
+    // Unconditional B (tail-call thunk)
+    if ((insn & 0xFC000000u) == 0x14000000u) {
+        return true;
+    }
+    // Indirect BR / BRAA / BRAB
+    if ((insn & 0xFFFFFC1Fu) == 0xD61F0000u || (insn & 0xFEFFF800u) == 0xD61F0800u) {
+        return true;
+    }
+    return false;
+}
+
+int64_t SignExtend(uint64_t val, unsigned bits);
+
+bool BranchesIntoHookWindow(uint32_t insn, uint64_t pc, uint64_t start, uint64_t end) {
+    uint64_t target = 0;
+    bool is_branch = false;
+    if ((insn & 0xFC000000u) == 0x14000000u) {
+        // B
+        const int64_t imm = SignExtend(insn & 0x03FFFFFFu, 26) << 2;
+        target = static_cast<uint64_t>(static_cast<int64_t>(pc) + imm);
+        is_branch = true;
+    } else if ((insn & 0xFF000010u) == 0x54000000u) {
+        // B.cond
+        const int64_t imm = SignExtend((insn >> 5) & 0x7FFFFu, 19) << 2;
+        target = static_cast<uint64_t>(static_cast<int64_t>(pc) + imm);
+        is_branch = true;
+    } else if ((insn & 0x7E000000u) == 0x34000000u) {
+        // CBZ / CBNZ
+        const int64_t imm = SignExtend((insn >> 5) & 0x7FFFFu, 19) << 2;
+        target = static_cast<uint64_t>(static_cast<int64_t>(pc) + imm);
+        is_branch = true;
+    } else if ((insn & 0x7E000000u) == 0x36000000u) {
+        // TBZ / TBNZ
+        const int64_t imm = SignExtend((insn >> 5) & 0x3FFFu, 14) << 2;
+        target = static_cast<uint64_t>(static_cast<int64_t>(pc) + imm);
+        is_branch = true;
+    }
+    return is_branch && target >= start && target < end;
 }
 
 int64_t SignExtend(uint64_t val, unsigned bits) {
@@ -211,10 +252,19 @@ bool A64HookFunction(void* symbol, void* replace, void** result) {
 
     std::lock_guard<std::mutex> hookLock(g_hook_mutex);
     const uint32_t* src = reinterpret_cast<const uint32_t*>(symbol);
-    // Avoid overwriting short 4/8/12-byte functions into the adjacent function body
+    // Avoid overwriting short 4/8/12-byte functions or tail-call thunks into the adjacent function body
     for (std::size_t i = 0; i < 3; ++i) {
-        if (IsRetInsn(src[i])) {
-            LOGE("Target %p is too short to hook safely (RET 0x%08x at +%zu)", symbol, src[i], i * 4);
+        if (IsShortTerminatorInsn(src[i])) {
+            LOGE("Target %p is too short/thunk to hook safely (insn 0x%08x at +%zu)", symbol, src[i], i * 4);
+            return false;
+        }
+    }
+    // Reject functions with branches inside the first 16 bytes targeting [addr, addr + 16)
+    const uint64_t winStart = static_cast<uint64_t>(addr);
+    const uint64_t winEnd = static_cast<uint64_t>(addr + kHookBytes);
+    for (std::size_t i = 0; i < kHookInsns; ++i) {
+        if (BranchesIntoHookWindow(src[i], winStart + i * 4, winStart, winEnd)) {
+            LOGE("Target %p has internal branch inside hook window (insn 0x%08x at +%zu)", symbol, src[i], i * 4);
             return false;
         }
     }
@@ -247,7 +297,12 @@ bool A64HookFunction(void* symbol, void* replace, void** result) {
     }
 
     uint32_t* target = reinterpret_cast<uint32_t*>(symbol);
-    EmitAbsJump(target, reinterpret_cast<uint64_t>(reinterpret_cast<uintptr_t>(replace)));
+    const uint64_t dest = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(replace));
+    // Write .quad target first, publish with DMB ISHST, then atomically replace first 8 bytes (LDR X17, #8; BR X17)
+    std::memcpy(target + 2, &dest, sizeof(dest));
+    __asm__ volatile("dmb ishst" ::: "memory");
+    const uint64_t stub = (static_cast<uint64_t>(0xD61F0220u) << 32) | 0x58000051u;
+    __atomic_store_n(reinterpret_cast<uint64_t*>(target), stub, __ATOMIC_RELEASE);
     __builtin___clear_cache(reinterpret_cast<char*>(symbol), reinterpret_cast<char*>(symbol) + kHookBytes);
     SetPageProt(symbol, kHookBytes, PROT_READ | PROT_EXEC);
     return true;

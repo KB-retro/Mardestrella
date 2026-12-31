@@ -8,6 +8,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 
 namespace hooks {
+void InstallCrashHandler(const std::string& logPath);
 void Start();
 std::string Status();
 }
@@ -29,6 +30,7 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeInit(JNIEnv* env, jclass, 
             env->ReleaseStringUTFChars(jConfigPath, utf);
         }
     }
+    hooks::InstallCrashHandler(config::ErrorLogPath());
     hooks::Start();
 }
 
@@ -41,7 +43,13 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeApplyConfig(
     jboolean ignoreSafeArea,
     jboolean pixelStretch,
     jint targetFps,
-    jint touchMode) {
+    jint touchMode,
+    jint visualFilter,
+    jboolean crtEnabled,
+    jboolean ditherEnabled,
+    jint upscalerMode,
+    jint sharpness,
+    jint resScaleIdx) {
     config::ApplyValues(
         aspectMode,
         fovX100,
@@ -49,11 +57,19 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeApplyConfig(
         ignoreSafeArea == JNI_TRUE,
         pixelStretch == JNI_TRUE,
         targetFps,
-        touchMode
+        touchMode,
+        visualFilter,
+        crtEnabled == JNI_TRUE,
+        ditherEnabled == JNI_TRUE,
+        upscalerMode,
+        sharpness,
+        resScaleIdx
     );
-    LOGI("Config updated live: aspect=%d fov=%d bars=%d safe=%d stretch=%d fps=%d touch=%d",
+    LOGI("Config updated live: aspect=%d fov=%d bars=%d safe=%d stretch=%d fps=%d touch=%d filter=%d crt=%d dither=%d up=%d sharp=%d scale=%d",
          aspectMode, fovX100, hideCutsceneBars ? 1 : 0, ignoreSafeArea ? 1 : 0,
-         pixelStretch ? 1 : 0, targetFps, touchMode);
+         pixelStretch ? 1 : 0, targetFps, touchMode,
+         visualFilter, crtEnabled ? 1 : 0, ditherEnabled ? 1 : 0,
+         upscalerMode, sharpness, resScaleIdx);
 }
 
 JNIEXPORT jstring JNICALL

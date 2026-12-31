@@ -3,7 +3,7 @@ package es.kbretro.mardestrella;
 import android.content.Context;
 import android.util.Log;
 
-/** Puente JNI hacia libmardestrella.so (ARM64 IL2CPP hooks). */
+/** Puente JNI hacia libmardestrella.so (ARM64 IL2CPP hooks + URP controls). */
 public final class MardestrellaBridge {
     private static final String TAG = "Mardestrella";
     private static boolean cargado;
@@ -47,7 +47,13 @@ public final class MardestrellaBridge {
                     Ajustes.ignoreSafeArea(c),
                     Ajustes.pixelStretch(c),
                     Ajustes.targetFps(c),
-                    Ajustes.touchMode(c)
+                    Ajustes.touchMode(c),
+                    Ajustes.visualFilter(c),
+                    Ajustes.crtEnabled(c),
+                    Ajustes.ditherEnabled(c),
+                    Ajustes.upscalerMode(c),
+                    Ajustes.sharpness(c),
+                    Ajustes.resScale(c)
             );
         } catch (Throwable t) {
             Log.e(TAG, "Error en nativeApplyConfig", t);
@@ -71,7 +77,13 @@ public final class MardestrellaBridge {
             boolean ignoreSafeArea,
             boolean pixelStretch,
             int targetFps,
-            int touchMode
+            int touchMode,
+            int visualFilter,
+            boolean crtEnabled,
+            boolean ditherEnabled,
+            int upscalerMode,
+            int sharpness,
+            int resScaleIdx
     );
     private static native String nativeGetStatus();
 }

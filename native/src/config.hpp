@@ -20,6 +20,13 @@ struct ModConfig {
     std::atomic<int> targetFps{60};
     // 0=Auto, 1=Siempre, 2=Desactivados
     std::atomic<int> touchMode{0};
+    // Graphics filters & upscaler (Crow Country options)
+    std::atomic<int> visualFilter{0};   // 0..8
+    std::atomic<bool> crtEnabled{false};
+    std::atomic<bool> ditherEnabled{false};
+    std::atomic<int> upscalerMode{0};   // 0=Off, 1=FXAA, 2=CAS, 3=FSR 1.0, 4=FXAA+FSR
+    std::atomic<int> sharpness{1};      // 0..3
+    std::atomic<int> resScaleIdx{2};    // 0..4 => 0.5, 0.75, 1.0, 1.25, 1.5
     std::atomic<uint32_t> generation{1};
 };
 
@@ -30,8 +37,23 @@ inline float FovMultiplier() {
     return std::clamp(g.fovX100.load(std::memory_order_relaxed), 100, 200) / 100.0f;
 }
 
+inline float ResScaleValue() {
+    static constexpr float kScales[5] = { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f };
+    const int idx = std::clamp(g.resScaleIdx.load(std::memory_order_relaxed), 0, 4);
+    return kScales[idx];
+}
+
+inline std::string ErrorLogPath() {
+    if (g_iniPath.empty()) return {};
+    const auto slash = g_iniPath.find_last_of('/');
+    if (slash == std::string::npos) return "mardestrella_last_error.txt";
+    return g_iniPath.substr(0, slash + 1) + "mardestrella_last_error.txt";
+}
+
 inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
-                        bool ignoreSafeArea, bool pixelStretch, int targetFps, int touchMode) {
+                        bool ignoreSafeArea, bool pixelStretch, int targetFps, int touchMode,
+                        int visualFilter, bool crtEnabled, bool ditherEnabled,
+                        int upscalerMode, int sharpness, int resScaleIdx) {
     g.aspectMode.store(std::clamp(aspectMode, 0, 4), std::memory_order_relaxed);
     g.fovX100.store(std::clamp(fovX100, 100, 200), std::memory_order_relaxed);
     g.hideCutsceneBars.store(hideCutsceneBars, std::memory_order_relaxed);
@@ -40,6 +62,12 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
     if (targetFps != 30 && targetFps != 60 && targetFps != 120) targetFps = 60;
     g.targetFps.store(targetFps, std::memory_order_relaxed);
     g.touchMode.store(std::clamp(touchMode, 0, 2), std::memory_order_relaxed);
+    g.visualFilter.store(std::clamp(visualFilter, 0, 8), std::memory_order_relaxed);
+    g.crtEnabled.store(crtEnabled, std::memory_order_relaxed);
+    g.ditherEnabled.store(ditherEnabled, std::memory_order_relaxed);
+    g.upscalerMode.store(std::clamp(upscalerMode, 0, 4), std::memory_order_relaxed);
+    g.sharpness.store(std::clamp(sharpness, 0, 3), std::memory_order_relaxed);
+    g.resScaleIdx.store(std::clamp(resScaleIdx, 0, 4), std::memory_order_relaxed);
     g.generation.fetch_add(1, std::memory_order_release);
 }
 
@@ -62,6 +90,12 @@ inline void LoadIni(const std::string& path) {
     bool stretch = g.pixelStretch.load();
     int fps = g.targetFps.load();
     int touch = g.touchMode.load();
+    int visualFilter = g.visualFilter.load();
+    bool crtEnabled = g.crtEnabled.load();
+    bool ditherEnabled = g.ditherEnabled.load();
+    int upscalerMode = g.upscalerMode.load();
+    int sharpness = g.sharpness.load();
+    int resScaleIdx = g.resScaleIdx.load();
 
     std::string line;
     while (std::getline(in, line)) {
@@ -80,8 +114,15 @@ inline void LoadIni(const std::string& path) {
         else if (k == "pixelStretch") stretch = bv;
         else if (k == "targetFps") fps = iv;
         else if (k == "touchMode") touch = iv;
+        else if (k == "visualFilter") visualFilter = iv;
+        else if (k == "crtEnabled") crtEnabled = bv;
+        else if (k == "ditherEnabled") ditherEnabled = bv;
+        else if (k == "upscalerMode") upscalerMode = iv;
+        else if (k == "sharpness") sharpness = iv;
+        else if (k == "resScaleIdx") resScaleIdx = iv;
     }
-    ApplyValues(aspectMode, fovX100, hideBars, ignoreSafe, stretch, fps, touch);
+    ApplyValues(aspectMode, fovX100, hideBars, ignoreSafe, stretch, fps, touch,
+                visualFilter, crtEnabled, ditherEnabled, upscalerMode, sharpness, resScaleIdx);
 }
 
 } // namespace config

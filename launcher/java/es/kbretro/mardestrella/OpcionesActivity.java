@@ -1,6 +1,7 @@
 package es.kbretro.mardestrella;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -150,6 +151,23 @@ public class OpcionesActivity extends Activity {
         uiHandler.postDelayed(ocultarAviso, 4500L);
     }
 
+    private void confirmarRestablecer(boolean todo, Runnable accion, String avisoOk) {
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(Idioma.t(this, todo ? "¿Restablecer todos los ajustes?" : "¿Restablecer esta sección?"))
+                .setMessage(Idioma.t(this, todo
+                        ? "Se restaurarán todos los ajustes a sus valores por defecto."
+                        : "Se restaurarán los valores por defecto de esta sección."))
+                .setNegativeButton(Idioma.t(this, "Cancelar"), null)
+                .setPositiveButton(Idioma.t(this, "Restablecer"), (d, w) -> {
+                    accion.run();
+                    mostrar();
+                    mostrarAviso(Idioma.t(this, avisoOk));
+                })
+                .create();
+        dlg.setOnDismissListener(d -> Estilo.pantallaCompleta(this));
+        dlg.show();
+    }
+
     private void mostrar() {
         actualizarBtnVolver();
         uiHandler.removeCallbacks(ocultarAviso);
@@ -184,12 +202,18 @@ public class OpcionesActivity extends Activity {
         switch (seccion) {
             case SEC_JUEGO: {
                 botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> {
+                    Ajustes.limpiarUltimoError(c);
                     MusicaLanzador.parar();
                     startActivity(new Intent(this, JuegoActivity.class));
                     finish();
                 });
                 botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
                         () -> startActivity(new Intent(this, BackupActivity.class)));
+                botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
+                        confirmarRestablecer(true, () -> {
+                            Ajustes.restablecerTodo(c);
+                            MusicaLanzador.actualizar(c);
+                        }, "Todos los ajustes restablecidos."));
                 nota("Mardestrella v" + Ajustes.VERSION + "  ·  " + Ajustes.resumenResolucion(c, sw, sh));
                 break;
             }
@@ -211,6 +235,10 @@ public class OpcionesActivity extends Activity {
                         if (notaBso != null) notaBso.setText(MusicaLanzador.estado(c));
                     }
                 });
+                fila(Idioma.t(c, "Modo seguro (sin hooks)"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.safeMode(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setSafeMode(c, v == 1); }
+                });
                 botonAccion(Idioma.t(c, "🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)"), false, () -> {
                     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -224,6 +252,11 @@ public class OpcionesActivity extends Activity {
                         mostrar();
                     });
                 }
+                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
+                        confirmarRestablecer(false, () -> {
+                            Ajustes.restablecerSistema(c);
+                            MusicaLanzador.actualizar(c);
+                        }, "Ajustes de la sección restablecidos."));
                 notaBso = nota(MusicaLanzador.estado(c));
                 break;
             }
@@ -246,6 +279,30 @@ public class OpcionesActivity extends Activity {
                         if (resPreview[0] != null) resPreview[0].setText(Ajustes.resumenResolucion(c, sw, sh));
                     }
                 });
+                fila(Idioma.t(c, "Filtro visual"), Idioma.ta(c, Ajustes.FILTROS_ES), new Valor() {
+                    public int leer() { return Ajustes.visualFilter(c); }
+                    public void poner(int v) { Ajustes.setVisualFilter(c, v); }
+                });
+                fila(Idioma.t(c, "Filtro CRT"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.crtEnabled(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setCrtEnabled(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Dithering PSX"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.ditherEnabled(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setDitherEnabled(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Antialiasing / Reescalado"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
+                    public int leer() { return Ajustes.upscalerMode(c); }
+                    public void poner(int v) { Ajustes.setUpscalerMode(c, v); }
+                });
+                fila(Idioma.t(c, "Nitidez FSR / CAS"), Idioma.ta(c, Ajustes.NITIDEZ_ES), new Valor() {
+                    public int leer() { return Ajustes.sharpness(c); }
+                    public void poner(int v) { Ajustes.setSharpness(c, v); }
+                });
+                fila(Idioma.t(c, "Escala de resolución"), Idioma.ta(c, Ajustes.RES_SCALE_ES), new Valor() {
+                    public int leer() { return Ajustes.resScale(c); }
+                    public void poner(int v) { Ajustes.setResScale(c, v); }
+                });
                 fila(Idioma.t(c, "Barras de cinemática"), Idioma.ta(c, "Mostrar", "Ocultar"), new Valor() {
                     public int leer() { return Ajustes.hideCutsceneBars(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setHideCutsceneBars(c, v == 1); }
@@ -265,6 +322,8 @@ public class OpcionesActivity extends Activity {
                     }
                     public void poner(int v) { Ajustes.setTargetFps(c, Ajustes.FPS_VALS[v]); }
                 });
+                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
+                        confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
                 resPreview[0] = nota(Ajustes.resumenResolucion(c, sw, sh) + "  ·  " + Idioma.t(c, "Los cambios se aplican al instante dentro del juego."));
                 break;
             }
@@ -285,6 +344,8 @@ public class OpcionesActivity extends Activity {
                     JuegoActivity.probarVibracion(c);
                     mostrarAviso(JuegoActivity.diagnosticarVibracion(c));
                 });
+                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
+                        confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
                 nota(Idioma.t(c, "Oculta los botones en pantalla para consolas portátiles con mando físico.") + "\n" + JuegoActivity.diagnosticarVibracion(c));
                 break;
             }

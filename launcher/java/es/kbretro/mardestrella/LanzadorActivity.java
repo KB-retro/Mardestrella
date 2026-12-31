@@ -1,8 +1,10 @@
 package es.kbretro.mardestrella;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
+import android.widget.ScrollView;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -42,7 +44,7 @@ public class LanzadorActivity extends Activity {
     private FrameLayout overlayIntro;
     private FrameLayout overlaySalir;
     private Button btnSalirNo, btnSalirSi;
-    private TextView estado, ayuda, txtSalirTitulo, txtSalirMsg, txtSalirAyuda;
+    private TextView estado, ayuda, txtSalirTitulo, txtSalirMsg, txtSalirAyuda, btnUltimoError;
     private final ImageButton[] botones = new ImageButton[ICONOS.length];
     private final Estilo.MarcoIconoLanzadorDrawable[] marcos = new Estilo.MarcoIconoLanzadorDrawable[ICONOS.length];
     private int ultimo = 0;
@@ -242,6 +244,18 @@ public class LanzadorActivity extends Activity {
         lpBadge.rightMargin = Estilo.dp(this, 16);
         raiz.addView(badge, lpBadge);
 
+        // Píldora discreta de diagnóstico arriba a la izquierda (solo si la sesión anterior falló)
+        btnUltimoError = Estilo.texto(this, Idioma.t(this, "⚠ Ver último error"), 11.5f, Color.rgb(255, 230, 150), true);
+        btnUltimoError.setBackground(Estilo.redondeado(Color.argb(215, 76, 22, 22), Estilo.dp(this, 8), Estilo.AMBAR, Estilo.dp(this, 1)));
+        btnUltimoError.setPadding(Estilo.dp(this, 10), Estilo.dp(this, 5), Estilo.dp(this, 10), Estilo.dp(this, 5));
+        btnUltimoError.setFocusable(true);
+        btnUltimoError.setOnClickListener(v -> mostrarUltimoError());
+        btnUltimoError.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lpErr = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        lpErr.topMargin = Estilo.dp(this, 10);
+        lpErr.leftMargin = Estilo.dp(this, 14);
+        raiz.addView(btnUltimoError, lpErr);
+
         construirDialogoSalir();
         setContentView(raiz);
         Estilo.pantallaCompleta(this);
@@ -260,6 +274,7 @@ public class LanzadorActivity extends Activity {
         actividadVisible = true;
         Estilo.pantallaCompleta(this);
         refrescarTextos();
+        actualizarBotonError();
         if (fondoVivo != null) fondoVivo.iniciar();
         if (!introActiva) {
             MusicaLanzador.entrar(this);
@@ -278,12 +293,43 @@ public class LanzadorActivity extends Activity {
         super.onDestroy();
     }
 
+    private void actualizarBotonError() {
+        if (btnUltimoError == null) return;
+        String err = Ajustes.leerUltimoError(this);
+        btnUltimoError.setVisibility(err != null ? View.VISIBLE : View.GONE);
+    }
+
+    private void mostrarUltimoError() {
+        String err = Ajustes.leerUltimoError(this);
+        if (err == null) {
+            actualizarBotonError();
+            return;
+        }
+        ScrollView sv = new ScrollView(this);
+        TextView tv = Estilo.texto(this, err, 11f, Estilo.TEXTO, false);
+        tv.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 12), Estilo.dp(this, 16), Estilo.dp(this, 12));
+        tv.setTextIsSelectable(true);
+        sv.addView(tv);
+        AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(Idioma.t(this, "Último error detectado"))
+                .setView(sv)
+                .setPositiveButton(Idioma.t(this, "Cerrar"), null)
+                .setNegativeButton(Idioma.t(this, "Borrar aviso"), (d, w) -> {
+                    Ajustes.limpiarUltimoError(this);
+                    actualizarBotonError();
+                })
+                .create();
+        dlg.setOnDismissListener(d -> Estilo.pantallaCompleta(this));
+        dlg.show();
+    }
+
     private void refrescarTextos() {
         for (int i = 0; i < botones.length; i++) {
             if (botones[i] != null) botones[i].setContentDescription(Idioma.t(this, NOMBRES[i]));
         }
         if (estado != null) estado.setText(Idioma.t(this, NOMBRES[ultimo]));
         if (ayuda != null) ayuda.setText(Idioma.t(this, "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir"));
+        if (btnUltimoError != null) btnUltimoError.setText(Idioma.t(this, "⚠ Ver último error"));
         if (txtSalirTitulo != null) txtSalirTitulo.setText(Idioma.t(this, "¿Quieres salir?"));
         if (txtSalirMsg != null) txtSalirMsg.setText(Idioma.t(this, "Se cerrará el lanzador de Mardestrella."));
         if (btnSalirNo != null) btnSalirNo.setText(Idioma.t(this, "No"));
@@ -305,6 +351,7 @@ public class LanzadorActivity extends Activity {
         actualizarSeleccion();
         switch (n) {
             case 0:
+                Ajustes.limpiarUltimoError(this);
                 MusicaLanzador.parar();
                 startActivity(new Intent(this, JuegoActivity.class));
                 break;

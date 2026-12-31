@@ -4,6 +4,9 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -41,12 +44,112 @@ constexpr const char* kPlainColorSprite = "ui-white-square";
 
 std::atomic<bool> g_threadStarted{false};
 std::atomic<bool> g_hooksInstalled{false};
+std::atomic<bool> g_mainHooksInstalled{false};
 std::atomic<int> g_hookCount{0};
 std::atomic<int> g_lastScreenW{0};
 std::atomic<int> g_lastScreenH{0};
 std::atomic<int> g_lastFittedW{640};
 std::atomic<int> g_lastFittedH{360};
 std::mutex g_stateMutex;
+
+// Native crash handler storage (async-signal-safe)
+char g_crashLogPath[512] = {};
+std::atomic<bool> g_crashHandlerInstalled{false};
+
+void SafeAppendStr(char* dst, std::size_t cap, std::size_t& pos, const char* s) {
+    if (!s) return;
+    while (*s && pos + 1 < cap) {
+        dst[pos++] = *s++;
+    }
+    dst[pos] = '\0';
+}
+
+void SafeAppendHex(char* dst, std::size_t cap, std::size_t& pos, uintptr_t v) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    SafeAppendStr(dst, cap, pos, "0x");
+    char tmp[20];
+    int n = 0;
+    if (v == 0) {
+        tmp[n++] = '0';
+    } else {
+        while (v > 0 && n < 18) {
+            tmp[n++] = kHex[v & 0xFu];
+            v >>= 4;
+        }
+    }
+    while (n > 0 && pos + 1 < cap) {
+        dst[pos++] = tmp[--n];
+    }
+    dst[pos] = '\0';
+}
+
+void SafeAppendDec(char* dst, std::size_t cap, std::size_t& pos, int v) {
+    char tmp[16];
+    int n = 0;
+    unsigned int uv = (v < 0) ? static_cast<unsigned int>(-v) : static_cast<unsigned int>(v);
+    if (v < 0 && pos + 1 < cap) dst[pos++] = '-';
+    if (uv == 0) {
+        tmp[n++] = '0';
+    } else {
+        while (uv > 0 && n < 14) {
+            tmp[n++] = static_cast<char>('0' + (uv % 10u));
+            uv /= 10u;
+        }
+    }
+    while (n > 0 && pos + 1 < cap) {
+        dst[pos++] = tmp[--n];
+    }
+    dst[pos] = '\0';
+}
+
+void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
+    if (g_crashLogPath[0] != '\0') {
+        char buf[1024];
+        std::size_t pos = 0;
+        buf[0] = '\0';
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.2 signal=");
+        SafeAppendDec(buf, sizeof(buf), pos, sig);
+        SafeAppendStr(buf, sizeof(buf), pos, " code=");
+        SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
+        SafeAppendStr(buf, sizeof(buf), pos, "\nfault=");
+        SafeAppendHex(buf, sizeof(buf), pos, info ? reinterpret_cast<uintptr_t>(info->si_addr) : 0);
+
+        uintptr_t pc = 0;
+#if defined(__aarch64__)
+        if (ctx) {
+            const auto* uc = static_cast<const ucontext_t*>(ctx);
+            pc = static_cast<uintptr_t>(uc->uc_mcontext.pc);
+        }
+#endif
+        SafeAppendStr(buf, sizeof(buf), pos, " pc=");
+        SafeAppendHex(buf, sizeof(buf), pos, pc);
+        if (pc != 0) {
+            Dl_info di{};
+            if (dladdr(reinterpret_cast<void*>(pc), &di)) {
+                SafeAppendStr(buf, sizeof(buf), pos, "\nmodule=");
+                SafeAppendStr(buf, sizeof(buf), pos, di.dli_fname ? di.dli_fname : "?");
+                const uintptr_t base = reinterpret_cast<uintptr_t>(di.dli_fbase);
+                SafeAppendStr(buf, sizeof(buf), pos, " offset=");
+                SafeAppendHex(buf, sizeof(buf), pos, pc >= base ? pc - base : 0);
+                if (di.dli_sname) {
+                    SafeAppendStr(buf, sizeof(buf), pos, " sym=");
+                    SafeAppendStr(buf, sizeof(buf), pos, di.dli_sname);
+                }
+            }
+        }
+        SafeAppendStr(buf, sizeof(buf), pos, "\nhooks=");
+        SafeAppendDec(buf, sizeof(buf), pos, g_hookCount.load(std::memory_order_relaxed));
+        SafeAppendStr(buf, sizeof(buf), pos, "\n");
+
+        const int fd = open(g_crashLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            (void)write(fd, buf, pos);
+            close(fd);
+        }
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
 
 // Resolved Unity icalls
 int (*fnScreenGetWidth)() = nullptr;
@@ -55,6 +158,7 @@ void (*fnScreenGetSafeAreaInjected)(Rect* out) = nullptr;
 bool (*fnCameraIsOrtho)(void* cam) = nullptr;
 float (*fnCameraGetOrthoSize)(void* cam) = nullptr;
 void (*fnCameraSetOrthoSize)(void* cam, float value) = nullptr;
+int (*fnAppGetTargetFps)() = nullptr;
 void (*fnAppSetTargetFps)(int fps) = nullptr;
 il2cpp::String* (*fnObjectGetName)(void* obj) = nullptr;
 void* (*fnComponentGetTransform)(void* comp) = nullptr;
@@ -62,6 +166,13 @@ void (*fnTransformSetLocalScaleInjected)(void* tf, const Vec3* scale) = nullptr;
 void (*fnRectTransformGetRectInjected)(void* rt, Rect* out) = nullptr;
 void (*fnRectTransformGetSizeDeltaInjected)(void* rt, Vec2* out) = nullptr;
 void (*fnRectTransformSetSizeDeltaInjected)(void* rt, const Vec2* size) = nullptr;
+
+// Resolved URP methods (no extra hooks needed — invoked on UnityMain)
+void* (*fnGraphicsGetCurrentRP)(const void* method) = nullptr;
+il2cpp::Class* g_clsUrpAsset = nullptr;
+void (*fnUrpSetRenderScale)(void* self, float scale, const void* method) = nullptr;
+void (*fnUrpSetUpscaleMethod)(void* self, int upscaleMethod, const void* method) = nullptr;
+void (*fnUrpSetMsaa)(void* self, int count, const void* method) = nullptr;
 
 // Resolved IL2CPP classes & field offsets
 il2cpp::Class* g_clsImage = nullptr;
@@ -100,18 +211,11 @@ void (*fnTouchHideUI)(void* self, const void* method) = nullptr;
 void (*fnTouchShowUI)(void* self, const void* method) = nullptr;
 
 // Original function pointers
-int (*origScreenGetWidth)() = nullptr;
 void (*origScreenGetSafeAreaInjected)(Rect* out) = nullptr;
 void (*origCameraSetOrthoSize)(void* cam, float val) = nullptr;
-void (*origAppSetTargetFps)(int fps) = nullptr;
 
-float (*origMobileMinAspect)(void* self, const void* method) = nullptr;
-float (*origMobileMaxAspect)(void* self, const void* method) = nullptr;
 Vec2Int (*origCalcFittedRes)(Vec2Int refRes, Vec2 maxAR, Vec2 minAR, const void* method) = nullptr;
 void (*origMobileLateUpdate)(void* self, const void* method) = nullptr;
-
-float (*origResCtrlMinAspect)(void* self, const void* method) = nullptr;
-float (*origResCtrlMaxAspect)(void* self, const void* method) = nullptr;
 void (*origResCtrlProcess)(void* self, const void* method) = nullptr;
 
 Vec2Int (*origPpcOffscreenRTSize)(void* self, const void* method) = nullptr;
@@ -133,12 +237,16 @@ inline T& FieldAt(void* obj, std::size_t off) {
     return *reinterpret_cast<T*>(static_cast<uint8_t*>(obj) + off);
 }
 
+inline bool IsUnityObjectAlive(void* obj) {
+    return obj != nullptr && *reinterpret_cast<void* const*>(static_cast<const uint8_t*>(obj) + 0x10) != nullptr;
+}
+
 inline int RoundToEven(float v) {
     return std::max(2, static_cast<int>(std::lround(v / 2.0f)) * 2);
 }
 
 inline Vec2Int CurrentScreen() {
-    int w = fnScreenGetWidth ? (origScreenGetWidth ? origScreenGetWidth() : fnScreenGetWidth()) : 0;
+    int w = fnScreenGetWidth ? fnScreenGetWidth() : 0;
     int h = fnScreenGetHeight ? fnScreenGetHeight() : 0;
     if (w > 0 && h > 0) {
         g_lastScreenW.store(w, std::memory_order_relaxed);
@@ -216,23 +324,54 @@ std::unordered_map<void*, PpcState> g_ppcStates;
 uint32_t g_appliedGenMobile = 0;
 uint32_t g_appliedGenRes = 0;
 uint32_t g_appliedGenFps = 0xFFFFFFFFu;
+uint32_t g_appliedGenUrp = 0xFFFFFFFFu;
 uint32_t g_appliedGenTouch = 0;
 
 void ApplyFpsIfNeeded() {
+    if (!fnAppSetTargetFps) return;
     const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
-    if (gen == g_appliedGenFps) return;
-    g_appliedGenFps = gen;
     const int fps = config::g.targetFps.load(std::memory_order_relaxed);
-    if (origAppSetTargetFps) {
-        origAppSetTargetFps(fps);
-    } else if (fnAppSetTargetFps) {
-        fnAppSetTargetFps(fps);
-    }
+    if (gen == g_appliedGenFps && (!fnAppGetTargetFps || fnAppGetTargetFps() == fps)) return;
+    g_appliedGenFps = gen;
+    fnAppSetTargetFps(fps);
     LOGI("Applied targetFrameRate=%d", fps);
 }
 
+void ApplyUrpSettingsIfNeeded() {
+    if (!fnGraphicsGetCurrentRP || !g_clsUrpAsset) return;
+    const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
+    if (gen == g_appliedGenUrp) return;
+
+    void* rp = fnGraphicsGetCurrentRP(nullptr);
+    if (!IsUnityObjectAlive(rp) || !il2cpp::IsInstanceOf(rp, g_clsUrpAsset)) return;
+
+    g_appliedGenUrp = gen;
+    const float scale = config::ResScaleValue();
+    if (fnUrpSetRenderScale) {
+        fnUrpSetRenderScale(rp, scale, nullptr);
+    }
+
+    const int upMode = config::g.upscalerMode.load(std::memory_order_relaxed);
+    int upscaleMethod = 0; // Point
+    int msaa = 1;          // Disabled
+    switch (upMode) {
+        case 1: upscaleMethod = 2; msaa = 2; break; // FXAA -> PixelAA + MSAA 2x
+        case 2: upscaleMethod = 0; msaa = 1; break; // AMD CAS -> Point + crisp overlay
+        case 3: upscaleMethod = 2; msaa = 1; break; // AMD FSR 1.0 -> PixelAA
+        case 4: upscaleMethod = 2; msaa = 2; break; // FXAA + FSR 1.0 -> PixelAA + MSAA 2x
+        default: upscaleMethod = 0; msaa = 1; break;
+    }
+    if (fnUrpSetUpscaleMethod) {
+        fnUrpSetUpscaleMethod(rp, upscaleMethod, nullptr);
+    }
+    if (fnUrpSetMsaa) {
+        fnUrpSetMsaa(rp, msaa, nullptr);
+    }
+    LOGI("Applied URP settings: scale=%.2f upscale=%d msaa=%d (mode=%d)", scale, upscaleMethod, msaa, upMode);
+}
+
 void ScaleCameraOrtho(void* cam, float scale) {
-    if (!cam || !fnCameraIsOrtho || !fnCameraGetOrthoSize || !origCameraSetOrthoSize) return;
+    if (!IsUnityObjectAlive(cam) || !fnCameraIsOrtho || !fnCameraGetOrthoSize || !origCameraSetOrthoSize) return;
     if (!fnCameraIsOrtho(cam)) return;
     std::lock_guard<std::mutex> lock(g_stateMutex);
     OrthoState& st = g_orthoStates[cam];
@@ -260,10 +399,6 @@ void HookCameraSetOrthoSize(void* cam, float value) {
     origCameraSetOrthoSize(cam, value);
 }
 
-void HookAppSetTargetFps(int /*fps*/) {
-    origAppSetTargetFps(config::g.targetFps.load(std::memory_order_relaxed));
-}
-
 void HookScreenGetSafeAreaInjected(Rect* out) {
     if (config::g.ignoreSafeArea.load(std::memory_order_relaxed) && out) {
         const Vec2Int sc = CurrentScreen();
@@ -275,11 +410,6 @@ void HookScreenGetSafeAreaInjected(Rect* out) {
     origScreenGetSafeAreaInjected(out);
 }
 
-float HookMobileMinAspect(void*, const void*) { return 0.5f; }
-float HookMobileMaxAspect(void*, const void*) { return 4.0f; }
-float HookResCtrlMinAspect(void*, const void*) { return 0.5f; }
-float HookResCtrlMaxAspect(void*, const void*) { return 4.0f; }
-
 Vec2Int HookCalcFittedRes(Vec2Int refRes, Vec2 maxAR, Vec2 minAR, const void* method) {
     const Vec2Int sc = CurrentScreen();
     if (sc.IsValid()) {
@@ -288,8 +418,14 @@ Vec2Int HookCalcFittedRes(Vec2Int refRes, Vec2 maxAR, Vec2 minAR, const void* me
     return origCalcFittedRes(refRes, maxAR, minAR, method);
 }
 
+void InstallRemainingHooksOnMainThread();
+
 void HookMobileLateUpdate(void* self, const void* method) {
+    if (!g_mainHooksInstalled.exchange(true)) {
+        InstallRemainingHooksOnMainThread();
+    }
     ApplyFpsIfNeeded();
+    ApplyUrpSettingsIfNeeded();
     if (self) {
         if (g_hasMobileMinAR) FieldAt<Vec2>(self, g_offMobileMinAR) = {1.0f, 2.0f};
         if (g_hasMobileMaxAR) FieldAt<Vec2>(self, g_offMobileMaxAR) = {4.0f, 1.0f};
@@ -347,7 +483,7 @@ void FitPixelPerfectCamera(void* ppc) {
 
     if (g_offPpcCam) {
         void* cam = FieldAt<void*>(ppc, g_offPpcCam);
-        if (cam) {
+        if (IsUnityObjectAlive(cam)) {
             ScaleCameraOrtho(cam, static_cast<float>(fitted.y) / kGameH);
         }
     }
@@ -381,7 +517,6 @@ void HookUiApplyLetterbox(void* self, Vec2Int res, const void* method) {
     const int mode = config::g.aspectMode.load(std::memory_order_relaxed);
     const Vec2Int sc = CurrentScreen();
     if (mode == 0 || (sc.IsValid() && std::fabs((static_cast<float>(sc.x) / sc.y) - TargetAspect(sc)) < 0.02f)) {
-        // Auto mode or matching aspect: pass screen-fitted size to avoid black bars
         if (sc.IsValid()) {
             const Vec2Int fitted = ComputeFittedSize(sc);
             origUiApplyLetterbox(self, fitted, method);
@@ -400,6 +535,7 @@ Rect HookGraphicGetPixelAdjustedRect(void* self, const void* method) {
 
     void* sprite = FieldAt<void*>(self, g_offImageSprite);
     if (sprite) {
+        if (!IsUnityObjectAlive(sprite)) return r;
         const std::string name = il2cpp::StringToUtf8(fnObjectGetName(sprite));
         if (name != kPlainColorSprite) return r;
     }
@@ -414,11 +550,11 @@ Rect HookGraphicGetPixelAdjustedRect(void* self, const void* method) {
 
 void HookViewPlayIn(void* self, const void* method) {
     origViewPlayIn(self, method);
-    if (!self || !g_clsCutsceneBars || !fnComponentGetTransform || !fnTransformSetLocalScaleInjected) return;
+    if (!IsUnityObjectAlive(self) || !g_clsCutsceneBars || !fnComponentGetTransform || !fnTransformSetLocalScaleInjected) return;
     if (!il2cpp::IsInstanceOf(self, g_clsCutsceneBars)) return;
 
     void* tf = fnComponentGetTransform(self);
-    if (!tf) return;
+    if (!IsUnityObjectAlive(tf)) return;
     if (config::g.hideCutsceneBars.load(std::memory_order_relaxed)) {
         const Vec3 zero{0.0f, 0.0f, 1.0f};
         fnTransformSetLocalScaleInjected(tf, &zero);
@@ -509,6 +645,7 @@ void ResolveUnityIcalls() {
     fnCameraIsOrtho = reinterpret_cast<decltype(fnCameraIsOrtho)>(icall("UnityEngine.Camera::get_orthographic"));
     fnCameraGetOrthoSize = reinterpret_cast<decltype(fnCameraGetOrthoSize)>(icall("UnityEngine.Camera::get_orthographicSize"));
     fnCameraSetOrthoSize = reinterpret_cast<decltype(fnCameraSetOrthoSize)>(icall("UnityEngine.Camera::set_orthographicSize"));
+    fnAppGetTargetFps = reinterpret_cast<decltype(fnAppGetTargetFps)>(icall("UnityEngine.Application::get_targetFrameRate"));
     fnAppSetTargetFps = reinterpret_cast<decltype(fnAppSetTargetFps)>(icall("UnityEngine.Application::set_targetFrameRate"));
     fnObjectGetName = reinterpret_cast<decltype(fnObjectGetName)>(icall("UnityEngine.Object::GetName"));
     fnComponentGetTransform = reinterpret_cast<decltype(fnComponentGetTransform)>(icall("UnityEngine.Component::get_transform"));
@@ -518,24 +655,16 @@ void ResolveUnityIcalls() {
     fnRectTransformSetSizeDeltaInjected = reinterpret_cast<decltype(fnRectTransformSetSizeDeltaInjected)>(icall("UnityEngine.RectTransform::set_sizeDelta_Injected"));
 }
 
-void InstallAllGameHooks() {
-    if (g_hooksInstalled.exchange(true)) return;
-    LOGI("Installing Mardestrella IL2CPP hooks...");
+void InstallRemainingHooksOnMainThread() {
+    LOGI("Installing Mardestrella remaining hooks on UnityMain...");
 
-    // Unity icall hooks
+    // Unity icall hooks (NOTE: Application::set_targetFrameRate is a 4-byte tail-call thunk and is NOT hooked!)
     HookFn(reinterpret_cast<void*>(fnCameraSetOrthoSize), HookCameraSetOrthoSize, &origCameraSetOrthoSize, "Camera.set_orthographicSize");
-    HookFn(reinterpret_cast<void*>(fnAppSetTargetFps), HookAppSetTargetFps, &origAppSetTargetFps, "Application.set_targetFrameRate");
     HookFn(reinterpret_cast<void*>(fnScreenGetSafeAreaInjected), HookScreenGetSafeAreaInjected, &origScreenGetSafeAreaInjected, "Screen.get_safeArea_Injected");
 
-    // 1. MobileResolutionManager (Playdigious)
+    // 1. MobileResolutionManager.CalculateAspectFittedResolution (get_minAspect/get_maxAspect are 12-byte methods; fields are written directly)
     if (auto* cls = il2cpp::FindClass("", "MobileResolutionManager")) {
-        g_hasMobilePrevRes = il2cpp::FindFieldOffset(cls, "prevScreenResolution", g_offMobilePrevRes);
-        g_hasMobileMinAR = il2cpp::FindFieldOffset(cls, "minReferenceAspectRatio", g_offMobileMinAR);
-        g_hasMobileMaxAR = il2cpp::FindFieldOffset(cls, "maxReferenceAspectRatio", g_offMobileMaxAR);
-        HookFn(il2cpp::FindMethodPtr(cls, "get_minAspect", 0), HookMobileMinAspect, &origMobileMinAspect, "MobileResolutionManager.get_minAspect");
-        HookFn(il2cpp::FindMethodPtr(cls, "get_maxAspect", 0), HookMobileMaxAspect, &origMobileMaxAspect, "MobileResolutionManager.get_maxAspect");
         HookFn(il2cpp::FindMethodPtr(cls, "CalculateAspectFittedResolution", 3), HookCalcFittedRes, &origCalcFittedRes, "MobileResolutionManager.CalculateAspectFittedResolution");
-        HookFn(il2cpp::FindMethodPtr(cls, "LateUpdate", 0), HookMobileLateUpdate, &origMobileLateUpdate, "MobileResolutionManager.LateUpdate");
     }
 
     // 2. ResolutionController
@@ -543,8 +672,6 @@ void InstallAllGameHooks() {
         g_hasResCtrlDirty = il2cpp::FindFieldOffset(cls, "dirty", g_offResCtrlDirty);
         g_hasResCtrlMinAR = il2cpp::FindFieldOffset(cls, "minReferenceAspectRatio", g_offResCtrlMinAR);
         g_hasResCtrlMaxAR = il2cpp::FindFieldOffset(cls, "maxReferenceAspectRatio", g_offResCtrlMaxAR);
-        HookFn(il2cpp::FindMethodPtr(cls, "get_minAspect", 0), HookResCtrlMinAspect, &origResCtrlMinAspect, "ResolutionController.get_minAspect");
-        HookFn(il2cpp::FindMethodPtr(cls, "get_maxAspect", 0), HookResCtrlMaxAspect, &origResCtrlMaxAspect, "ResolutionController.get_maxAspect");
         HookFn(il2cpp::FindMethodPtr(cls, "Process", 0), HookResCtrlProcess, &origResCtrlProcess, "ResolutionController.Process");
     }
 
@@ -558,7 +685,7 @@ void InstallAllGameHooks() {
         HookFn(il2cpp::FindMethodPtr(cls, "UpdateCameraProperties", 0), HookPpcUpdateCamera, &origPpcUpdateCamera, "PixelPerfectCamera.UpdateCameraProperties");
     }
 
-    // 4. SosPixelPerfectCamera & CameraResolutionController
+    // 4. SosPixelPerfectCamera & CameraResolutionController (optional)
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "SosPixelPerfectCamera")) {
         g_hasSosStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offSosStretch);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookSosDoThing, &origSosDoThing, "SosPixelPerfectCamera.DoThing");
@@ -600,9 +727,39 @@ void InstallAllGameHooks() {
         HookFn(il2cpp::FindMethodPtr(cls, "OnControllerChanged", 2), HookTouchOnCtrlChanged, &origTouchOnCtrlChanged, "InGameTouchUI.OnControllerChanged");
     }
 
-    // Target FPS is applied on the Unity main thread during the first LateUpdate/TouchUpdate frame
-    // via g_appliedGenFps = 0xFFFFFFFFu.
+    // 9. Resolve URP pipeline methods for native RenderScale / UpscaleMethod / MSAA
+    if (auto* clsGs = il2cpp::FindClass("UnityEngine.Rendering", "GraphicsSettings")) {
+        fnGraphicsGetCurrentRP = reinterpret_cast<decltype(fnGraphicsGetCurrentRP)>(
+            il2cpp::FindMethodPtr(clsGs, "get_currentRenderPipeline", 0));
+    }
+    g_clsUrpAsset = il2cpp::FindClass("UnityEngine.Rendering.Universal", "UniversalRenderPipelineAsset");
+    if (g_clsUrpAsset) {
+        fnUrpSetRenderScale = reinterpret_cast<decltype(fnUrpSetRenderScale)>(
+            il2cpp::FindMethodPtr(g_clsUrpAsset, "set_renderScale", 1));
+        fnUrpSetUpscaleMethod = reinterpret_cast<decltype(fnUrpSetUpscaleMethod)>(
+            il2cpp::FindMethodPtr(g_clsUrpAsset, "set_upscaleMethod", 1));
+        fnUrpSetMsaa = reinterpret_cast<decltype(fnUrpSetMsaa)>(
+            il2cpp::FindMethodPtr(g_clsUrpAsset, "set_msaaSampleCount", 1));
+        LOGI("Resolved URP asset methods: rp=%p scale=%p upscale=%p msaa=%p",
+             reinterpret_cast<void*>(fnGraphicsGetCurrentRP),
+             reinterpret_cast<void*>(fnUrpSetRenderScale),
+             reinterpret_cast<void*>(fnUrpSetUpscaleMethod),
+             reinterpret_cast<void*>(fnUrpSetMsaa));
+    }
+
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());
+}
+
+void InstallBootstrapHook() {
+    if (g_hooksInstalled.exchange(true)) return;
+    if (auto* cls = il2cpp::FindClass("", "MobileResolutionManager")) {
+        g_hasMobilePrevRes = il2cpp::FindFieldOffset(cls, "prevScreenResolution", g_offMobilePrevRes);
+        g_hasMobileMinAR = il2cpp::FindFieldOffset(cls, "minReferenceAspectRatio", g_offMobileMinAR);
+        g_hasMobileMaxAR = il2cpp::FindFieldOffset(cls, "maxReferenceAspectRatio", g_offMobileMaxAR);
+        if (!HookFn(il2cpp::FindMethodPtr(cls, "LateUpdate", 0), HookMobileLateUpdate, &origMobileLateUpdate, "MobileResolutionManager.LateUpdate")) {
+            g_hooksInstalled.store(false);
+        }
+    }
 }
 
 void* InitThread(void*) {
@@ -642,7 +799,6 @@ void* InitThread(void*) {
         usleep(50000);
     }
 
-    // Poll cleanly for Assembly-CSharp instead of hooking UnityEngine.Screen::get_width
     bool found = false;
     for (int i = 0; i < 600; ++i) {
         if (il2cpp::FindClass("", "MobileResolutionManager") != nullptr) {
@@ -653,7 +809,7 @@ void* InitThread(void*) {
     }
 
     if (found) {
-        InstallAllGameHooks();
+        InstallBootstrapHook();
     } else {
         LOGE("Timed out waiting for MobileResolutionManager class");
     }
@@ -669,6 +825,24 @@ void* InitThread(void*) {
 
 namespace hooks {
 
+void InstallCrashHandler(const std::string& logPath) {
+    if (logPath.empty()) return;
+    const std::size_t n = std::min(logPath.size(), sizeof(g_crashLogPath) - 1);
+    std::memcpy(g_crashLogPath, logPath.data(), n);
+    g_crashLogPath[n] = '\0';
+
+    if (g_crashHandlerInstalled.exchange(true)) return;
+    struct sigaction sa{};
+    sa.sa_sigaction = CrashSignalHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    LOGI("Native crash handler installed -> %s", g_crashLogPath);
+}
+
 void Start() {
     if (g_threadStarted.exchange(true)) return;
     pthread_t th;
@@ -683,13 +857,15 @@ void Start() {
 std::string Status() {
     std::ostringstream oss;
     oss << "hooks=" << g_hookCount.load(std::memory_order_relaxed)
-        << " installed=" << (g_hooksInstalled.load(std::memory_order_relaxed) ? 1 : 0)
+        << " main=" << (g_mainHooksInstalled.load(std::memory_order_relaxed) ? 1 : 0)
         << " screen=" << g_lastScreenW.load(std::memory_order_relaxed) << "x" << g_lastScreenH.load(std::memory_order_relaxed)
         << " ref=" << g_lastFittedW.load(std::memory_order_relaxed) << "x" << g_lastFittedH.load(std::memory_order_relaxed)
         << " aspect=" << config::g.aspectMode.load(std::memory_order_relaxed)
         << " fov=" << config::g.fovX100.load(std::memory_order_relaxed)
         << " fps=" << config::g.targetFps.load(std::memory_order_relaxed)
-        << " touch=" << config::g.touchMode.load(std::memory_order_relaxed);
+        << " touch=" << config::g.touchMode.load(std::memory_order_relaxed)
+        << " scale=" << config::ResScaleValue()
+        << " up=" << config::g.upscalerMode.load(std::memory_order_relaxed);
     return oss.str();
 }
 

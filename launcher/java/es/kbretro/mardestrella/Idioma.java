@@ -32,6 +32,10 @@ final class Idioma {
         EN.put("Estirar", "Stretch");
         EN.put("Auto (Pantalla)", "Auto (Screen)");
         EN.put("4:3 Real", "True 4:3");
+        EN.put("Cancelar", "Cancel");
+        EN.put("Restablecer", "Reset");
+        EN.put("Cerrar", "Close");
+        EN.put("Borrar aviso", "Dismiss");
 
         // Ayudas
         EN.put("◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir", "◀ ▶ choose  ·  Ⓐ open  ·  Ⓑ exit");
@@ -41,6 +45,12 @@ final class Idioma {
         // Diálogo salir
         EN.put("¿Quieres salir?", "Exit launcher?");
         EN.put("Se cerrará el lanzador de Mardestrella.", "The Mardestrella launcher will close.");
+
+        // Errores / diagnóstico
+        EN.put("⚠ Ver último error", "⚠ View last error");
+        EN.put("Último error detectado", "Last detected error");
+        EN.put("Modo seguro (sin hooks)", "Safe mode (no hooks)");
+        EN.put("Modo seguro activo (sin hooks nativos)", "Safe mode active (native hooks disabled)");
 
         // Opciones - Juego
         EN.put("▶  Jugar ahora", "▶  Play now");
@@ -71,11 +81,52 @@ final class Idioma {
         EN.put("Frecuencia objetivo", "Target frame rate");
         EN.put("Los cambios se aplican al instante dentro del juego.", "Changes apply live while playing.");
 
+        // Filtros gráficos y shaders (tipo País Coronario)
+        EN.put("Filtro visual", "Visual filter");
+        EN.put("Filtro CRT", "CRT filter");
+        EN.put("Dithering PSX", "PSX dithering");
+        EN.put("Antialiasing / Reescalado", "Antialiasing / Upscaler");
+        EN.put("Nitidez FSR / CAS", "FSR / CAS sharpness");
+        EN.put("Escala de resolución", "Resolution scale");
+        EN.put("Original", "Original");
+        EN.put("PSX Retro (Dither)", "PSX Retro (Dither)");
+        EN.put("CRT Trinitron", "CRT Trinitron");
+        EN.put("VHS Terror 1990", "VHS Horror 1990");
+        EN.put("Cine Survival", "Survival Cinema");
+        EN.put("Noir (B/N)", "Noir (B&W)");
+        EN.put("Visión Nocturna", "Night Vision");
+        EN.put("Colores Vivos", "Vivid Colors");
+        EN.put("Líneas de escaneo", "Scanlines");
+        EN.put("Desactivado", "Disabled");
+        EN.put("FXAA", "FXAA");
+        EN.put("AMD CAS (Nitidez)", "AMD CAS (Sharpness)");
+        EN.put("AMD FSR 1.0", "AMD FSR 1.0");
+        EN.put("FXAA + AMD FSR 1.0", "FXAA + AMD FSR 1.0");
+        EN.put("Suave", "Soft");
+        EN.put("Media", "Medium");
+        EN.put("Alta", "High");
+        EN.put("Máxima", "Max");
+        EN.put("0.5x (Rápido)", "0.5x (Fast)");
+        EN.put("0.75x (Equilibrado)", "0.75x (Balanced)");
+        EN.put("1.0x (Nativa)", "1.0x (Native)");
+        EN.put("1.25x (Nítido)", "1.25x (Sharp)");
+        EN.put("1.5x (Ultra)", "1.5x (Ultra)");
+
         // Opciones - Controles
         EN.put("Controles táctiles", "Touch controls");
         EN.put("Vibración", "Vibration");
         EN.put("📳  Probar vibración", "📳  Test vibration");
         EN.put("Oculta los botones en pantalla para consolas portátiles con mando físico.", "Hides on-screen buttons for handhelds with physical controls.");
+
+        // Restablecer
+        EN.put("↺  Restablecer esta sección", "↺  Reset this section");
+        EN.put("↺  Restablecer todos los ajustes", "↺  Reset all settings");
+        EN.put("¿Restablecer esta sección?", "Reset this section?");
+        EN.put("Se restaurarán los valores por defecto de esta sección.", "Default values for this section will be restored.");
+        EN.put("¿Restablecer todos los ajustes?", "Reset all settings?");
+        EN.put("Se restaurarán todos los ajustes a sus valores por defecto.", "All settings will be restored to their default values.");
+        EN.put("Ajustes de la sección restablecidos.", "Section settings restored.");
+        EN.put("Todos los ajustes restablecidos.", "All settings restored.");
 
         // Créditos
         EN.put("Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix)", "Special thanks to TLin-Y (SeaOfStars_ARFix)");

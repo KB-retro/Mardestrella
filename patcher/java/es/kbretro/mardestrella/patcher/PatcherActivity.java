@@ -138,6 +138,7 @@ public class PatcherActivity extends Activity {
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
         boolean cuad = esCuadrada();
         Bitmap bmpPanel = assetBmp(cuad ? "marco_panel_43.png" : "marco_panel_169.png");
         if (bmpPanel != null) {
@@ -151,51 +152,52 @@ public class PatcherActivity extends Activity {
             g.setStroke(dp(2), GOLD);
             panel.setBackground(g);
         }
-        panel.setPadding(dp(cuad ? 26 : 30), dp(cuad ? 22 : 24), dp(cuad ? 26 : 30), dp(cuad ? 20 : 22));
+        int padH = dp(cuad ? 26 : 30);
+        panel.setPadding(padH, dp(20), padH, dp(20));
 
-        // Header con icono + título (centrado)
+        // Header vertical totalmente centrado (icono arriba, título y subtítulo a ancho completo)
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER_HORIZONTAL);
 
         Bitmap ic = assetBmp("icono_jugar.png");
         if (ic != null) {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(ic);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams lip = new LinearLayout.LayoutParams(dp(44), dp(44));
-            lip.rightMargin = dp(12);
+            LinearLayout.LayoutParams lip = new LinearLayout.LayoutParams(dp(42), dp(42));
+            lip.gravity = Gravity.CENTER_HORIZONTAL;
+            lip.bottomMargin = dp(4);
             header.addView(iv, lip);
         }
 
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView h1 = makeText("MARDESTRELLA PATCHER v1.0.1", 17.5f, GOLD, true);
-        h1.setGravity(Gravity.CENTER);
+        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v1.0.2", 17.5f, GOLD, true);
         h1.setShadowLayer(6, 0, 1, Color.BLACK);
-        titles.addView(h1, new LinearLayout.LayoutParams(-2, -2));
-        TextView sub = makeText("Sea of Stars · 4:3 Real + Lanzador + Menú Rápido (BYO)", 11.5f, CYAN, false);
-        sub.setGravity(Gravity.CENTER);
-        titles.addView(sub, new LinearLayout.LayoutParams(-2, -2));
-        header.addView(titles, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(h1, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView sub = makeCenteredText("Sea of Stars · 4:3 Real + Lanzador + Menú Rápido (BYO)", 11.5f, CYAN, false);
+        LinearLayout.LayoutParams lpsub = new LinearLayout.LayoutParams(-1, -2);
+        lpsub.topMargin = dp(2);
+        header.addView(sub, lpsub);
         panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.setPadding(dp(2), dp(10), dp(2), dp(4));
-        scroll.addView(body);
-        panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        body.setGravity(Gravity.CENTER);
+        body.setPadding(dp(8), dp(6), dp(8), dp(6));
+        scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        LinearLayout.LayoutParams lpscroll = new LinearLayout.LayoutParams(-1, 0, 1f);
+        lpscroll.topMargin = dp(4);
+        lpscroll.bottomMargin = dp(4);
+        panel.addView(scroll, lpscroll);
 
-        txtEstado = makeText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", 13f, TEXT, true);
-        txtEstado.setGravity(Gravity.CENTER);
+        txtEstado = makeCenteredText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", 13f, TEXT, true);
         body.addView(txtEstado, new LinearLayout.LayoutParams(-1, -2));
 
-        txtDetalle = makeText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", 11f, MUTED, false);
-        txtDetalle.setGravity(Gravity.CENTER);
+        txtDetalle = makeCenteredText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", 11f, MUTED, false);
         LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, -2);
         lpd.topMargin = dp(4);
         lpd.bottomMargin = dp(8);
@@ -209,23 +211,23 @@ public class PatcherActivity extends Activity {
         lpp.bottomMargin = dp(10);
         body.addView(progressBar, lpp);
 
-        btnInstalled = makeButton("⚡  Parchear Sea of Stars instalado", true);
+        btnInstalled = makeButton("⚡ Parchear Sea of Stars instalado", true);
         btnInstalled.setOnClickListener(v -> iniciarDesdeInstalado());
         addBtn(body, btnInstalled);
 
-        btnPick = makeButton("📁  Seleccionar APK de Sea of Stars (.apk)", false);
+        btnPick = makeButton("📁 Seleccionar APK de Sea of Stars (.apk)", false);
         btnPick.setOnClickListener(v -> abrirSelectorApk());
         addBtn(body, btnPick);
 
-        btnInstall = makeButton("📦  Instalar Mardestrella", true);
+        btnInstall = makeButton("📦 Instalar Mardestrella", true);
         btnInstall.setOnClickListener(v -> instalarPatched());
         addBtn(body, btnInstall);
 
-        btnExport = makeButton("💾  Guardar copia del APK parcheado", false);
+        btnExport = makeButton("💾 Guardar copia del APK parcheado", false);
         btnExport.setOnClickListener(v -> exportarPatched());
         addBtn(body, btnExport);
 
-        btnClean = makeButton("🗑  Borrar APK temporal (liberar ~3 GB)", false);
+        btnClean = makeButton("🗑 Borrar APK temporal (liberar ~3 GB)", false);
         btnClean.setOnClickListener(v -> {
             if (trabajando) return;
             archivoPatched().delete();
@@ -236,9 +238,8 @@ public class PatcherActivity extends Activity {
         });
         addBtn(body, btnClean);
 
-        txtEspacio = makeText("", 11f, MUTED, false);
-        txtEspacio.setGravity(Gravity.CENTER);
-        txtEspacio.setPadding(dp(12), dp(6), dp(12), dp(6));
+        txtEspacio = makeCenteredText("", 11f, MUTED, false);
+        txtEspacio.setPadding(dp(18), dp(7), dp(18), dp(7));
         Bitmap bmpBar = assetBmp(cuad ? "marco_barra_43.png" : "marco_barra_169.png");
         if (bmpBar != null) {
             txtEspacio.setBackground(new CapDrawable(bmpBar, cuad ? 76 : 160));
@@ -247,7 +248,7 @@ public class PatcherActivity extends Activity {
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int pw = Math.min(dp(cuad ? 520 : 720), Math.round(dm.widthPixels * (cuad ? 0.90f : 0.84f)));
-        int ph = Math.min(dp(cuad ? 450 : 440), Math.round(dm.heightPixels * 0.90f));
+        int ph = Math.min(dp(cuad ? 460 : 448), Math.round(dm.heightPixels * 0.90f));
         raiz.addView(panel, new FrameLayout.LayoutParams(pw, ph, Gravity.CENTER));
         setContentView(raiz);
         pantallaCompleta();
@@ -271,12 +272,15 @@ public class PatcherActivity extends Activity {
         parent.addView(b, lp);
     }
 
-    private TextView makeText(String s, float sp, int color, boolean bold) {
+    private TextView makeCenteredText(String s, float sp, int color, boolean bold) {
         TextView tv = new TextView(this);
         tv.setText(s);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         tv.setTextColor(color);
         if (bold) tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        tv.setIncludeFontPadding(false);
         return tv;
     }
 
@@ -290,9 +294,9 @@ public class PatcherActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         b.setIncludeFontPadding(false);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setPadding(dp(16), dp(10), dp(16), dp(10));
+        b.setMinHeight(dp(42));
+        b.setMinimumHeight(dp(42));
+        b.setPadding(dp(22), dp(10), dp(22), dp(10));
         if (accent) {
             GradientDrawable g = new GradientDrawable();
             g.setColor(GOLD);
@@ -503,7 +507,7 @@ public class PatcherActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/vnd.android.package-archive");
-        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v1.0.1.apk");
+        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v1.0.2.apk");
         startActivityForResult(i, REQ_EXPORT_APK);
     }
 
