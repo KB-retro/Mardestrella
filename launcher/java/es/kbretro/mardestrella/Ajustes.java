@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.7";
+    static final String VERSION = "1.0.8";
 
     // Claves
     private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -182,7 +182,7 @@ final class Ajustes {
             SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false);
-            if (!"1.0.5".equals(prev) && !"1.0.6".equals(prev)) {
+            if (!"1.0.5".equals(prev) && !"1.0.6".equals(prev) && !"1.0.7".equals(prev)) {
                 ed.putInt(K_FOV_IDX, 3)
                         .putBoolean(K_STRETCH, true)
                         .putInt(K_UPSCALER, 0)

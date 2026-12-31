@@ -1,6 +1,7 @@
 package es.kbretro.mardestrella.patcher;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -59,7 +60,7 @@ import java.util.Locale;
 
 /** App parcheadora BYO de Mardestrella (parchea Sea of Stars directamente en Android, sin PC). */
 public class PatcherActivity extends Activity {
-    private static final String VERSION = "1.0.7";
+    private static final String VERSION = "1.0.8";
     private static final String TARGET_PKG = "com.playdigious.seaofstars";
     private static final String PAYLOAD_DIR = "payload/";
     private static final int REQ_PICK_APK = 7001;
@@ -83,11 +84,7 @@ public class PatcherActivity extends Activity {
     private boolean pendienteInstalar = false;
 
     private File carpetaPatched() {
-        File ext = getExternalFilesDir(null);
-        File root = (ext != null) ? ext : getFilesDir();
-        File dir = new File(root, "patched");
-        if (!dir.exists()) dir.mkdirs();
-        return dir;
+        return ApkFileProvider.patchedDir(this);
     }
 
     private File archivoPatched() {
@@ -604,13 +601,26 @@ public class PatcherActivity extends Activity {
     }
 
     private void lanzarInstalador() {
+        File apk = archivoPatched();
+        if (!apk.isFile()) {
+            txtEstado.setText("No se encontró el APK parcheado para instalar.");
+            return;
+        }
+        Uri uri = ApkFileProvider.uriForPatchedApk(apk);
         Intent i = new Intent(Intent.ACTION_VIEW);
-        i.setDataAndType(ApkFileProvider.uriForPatchedApk(), "application/vnd.android.package-archive");
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.setDataAndType(uri, "application/vnd.android.package-archive");
+        i.setClipData(ClipData.newRawUri("apk", uri));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
+            txtEstado.setText("Abriendo instalador de Android… (puede tardar unos segundos por el tamaño del APK)");
             startActivity(i);
         } catch (Throwable t) {
-            txtEstado.setText("No se pudo abrir el instalador: " + t.getMessage());
+            try {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Throwable t2) {
+                txtEstado.setText("No se pudo abrir el instalador: " + t2.getMessage());
+            }
         }
     }
 
@@ -625,7 +635,12 @@ public class PatcherActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_PICK_APK && res == RESULT_OK && data != null && data.getData() != null) {
+        if (req == REQ_INSTALL_PERM) {
+            if (pendienteInstalar && getPackageManager().canRequestPackageInstalls()) {
+                pendienteInstalar = false;
+                lanzarInstalador();
+            }
+        } else if (req == REQ_PICK_APK && res == RESULT_OK && data != null && data.getData() != null) {
             ejecutarParcheo(null, data.getData());
         } else if (req == REQ_EXPORT_APK && res == RESULT_OK && data != null && data.getData() != null) {
             Uri dst = data.getData();
