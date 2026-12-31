@@ -497,6 +497,18 @@ public class OpcionesActivity extends Activity {
                     public int leer() { return Ajustes.brightnessIdx(c); }
                     public void poner(int v) { Ajustes.setBrightnessIdx(c, v); }
                 });
+                fila(Idioma.t(c, "Saturación (GPU)"), Idioma.ta(c, Ajustes.PP_SAT_ES), new Valor() {
+                    public int leer() { return Ajustes.ppSaturationIdx(c); }
+                    public void poner(int v) { Ajustes.setPpSaturationIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Contraste (GPU)"), Idioma.ta(c, Ajustes.PP_CON_ES), new Valor() {
+                    public int leer() { return Ajustes.ppContrastIdx(c); }
+                    public void poner(int v) { Ajustes.setPpContrastIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Bloom mágico (GPU)"), Idioma.ta(c, Ajustes.PP_BLOOM_ES), new Valor() {
+                    public int leer() { return Ajustes.ppBloomIdx(c); }
+                    public void poner(int v) { Ajustes.setPpBloomIdx(c, v); }
+                });
                 fila(Idioma.t(c, "Filtrado de píxel"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
                     public int leer() { return Ajustes.upscalerMode(c); }
                     public void poner(int v) { Ajustes.setUpscalerMode(c, v); }
@@ -601,6 +613,18 @@ public class OpcionesActivity extends Activity {
                         Ajustes.setPadLayout(c, v);
                         if (ayuda != null) ayuda.setText(Ajustes.ayudaOpciones(c));
                     }
+                });
+                fila(Idioma.t(c, "Asistencia golpes rítmicos"), Idioma.ta(c, Ajustes.TIMED_HIT_ES), new Valor() {
+                    public int leer() { return Ajustes.timedHitAssist(c); }
+                    public void poner(int v) { Ajustes.setTimedHitAssist(c, v); }
+                });
+                fila(Idioma.t(c, "Zona muerta del stick"), Idioma.ta(c, Ajustes.STICK_DZ_ES), new Valor() {
+                    public int leer() { return Ajustes.stickDeadzoneIdx(c); }
+                    public void poner(int v) { Ajustes.setStickDeadzoneIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Sensibilidad del stick"), Idioma.ta(c, Ajustes.STICK_SENS_ES), new Valor() {
+                    public int leer() { return Ajustes.stickSensIdx(c); }
+                    public void poner(int v) { Ajustes.setStickSensIdx(c, v); }
                 });
                 fila(Idioma.t(c, "Atajo Turbo"), Idioma.ta(c, Ajustes.TURBO_KEY_ES), new Valor() {
                     public int leer() { return Ajustes.turboKey(c); }

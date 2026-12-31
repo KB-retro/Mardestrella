@@ -50,6 +50,13 @@ struct ModConfig {
     // v1.0.15: suppress native PauseManager when Quick Menu pauses/resumes UnityPlayer
     std::atomic<bool> quickMenuOpen{false};
     std::atomic<int64_t> quickMenuCloseTimeMs{0};
+    // v1.0.16: GPU post-process tuning (ColorAdjustments/Bloom), Timed Hits assist, stick deadzone
+    std::atomic<int> ppSaturation{0};        // -30..+45 (0 = original)
+    std::atomic<int> ppContrast{0};          // -20..+30 (0 = original)
+    std::atomic<int> ppBloomPct{100};        // 0..200 (100 = original)
+    std::atomic<int> timedHitAssist{0};      // 0=Off, 1=Haptic cue, 2=Wide+50%+Haptic, 3=Auto 100%
+    std::atomic<int> stickDeadzonePct{15};   // 5..30 (15 = default)
+    std::atomic<uint32_t> tuningGen{1};
     std::atomic<uint32_t> gameOptsGen{1};
     std::atomic<uint32_t> generation{1};
 };
@@ -145,6 +152,16 @@ inline void ApplyGameOptions(int volMaster, int volMusic, int volSfx,
     g.gameOptsGen.fetch_add(1, std::memory_order_release);
 }
 
+inline void ApplyDisplayTuning(int sat, int contrast, int bloomPct,
+                               int timedHitAssist, int stickDeadzonePct) {
+    g.ppSaturation.store(std::clamp(sat, -30, 45), std::memory_order_relaxed);
+    g.ppContrast.store(std::clamp(contrast, -20, 30), std::memory_order_relaxed);
+    g.ppBloomPct.store(std::clamp(bloomPct, 0, 200), std::memory_order_relaxed);
+    g.timedHitAssist.store(std::clamp(timedHitAssist, 0, 3), std::memory_order_relaxed);
+    g.stickDeadzonePct.store(std::clamp(stickDeadzonePct, 5, 30), std::memory_order_relaxed);
+    g.tuningGen.fetch_add(1, std::memory_order_release);
+}
+
 inline std::string Trim(std::string s) {
     const auto isSpace = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
     while (!s.empty() && isSpace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
@@ -186,6 +203,12 @@ inline void LoadIni(const std::string& path) {
     int brightness = g.brightness.load();
     int gameLang = g.gameLang.load();
 
+    int ppSat = g.ppSaturation.load();
+    int ppCon = g.ppContrast.load();
+    int ppBloom = g.ppBloomPct.load();
+    int timedHit = g.timedHitAssist.load();
+    int stickDz = g.stickDeadzonePct.load();
+
     std::string line;
     while (std::getline(in, line)) {
         line = Trim(line);
@@ -222,6 +245,11 @@ inline void LoadIni(const std::string& path) {
         else if (k == "volAmbience") volAmbience = iv;
         else if (k == "brightness") brightness = iv;
         else if (k == "gameLang") gameLang = iv;
+        else if (k == "ppSaturation") ppSat = iv;
+        else if (k == "ppContrast") ppCon = iv;
+        else if (k == "ppBloomPct") ppBloom = iv;
+        else if (k == "timedHitAssist") timedHit = iv;
+        else if (k == "stickDeadzonePct") stickDz = iv;
         else if (k == "quickLoadSlot" && iv >= 0) {
             g.pendingQuickLoad.store(std::clamp(iv, 0, 9), std::memory_order_release);
         }
@@ -230,6 +258,7 @@ inline void LoadIni(const std::string& path) {
                 visualFilter, crtEnabled, ditherEnabled, upscalerMode, sharpness, resScaleIdx);
     ApplyExtras(turboMode, damageMult, xpMult, goldMult, godMode, infiniteMp, infiniteComboUlt);
     ApplyGameOptions(volMaster, volMusic, volSfx, volAmbience, brightness, gameLang);
+    ApplyDisplayTuning(ppSat, ppCon, ppBloom, timedHit, stickDz);
 }
 
 } // namespace config

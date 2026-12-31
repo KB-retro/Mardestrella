@@ -16,7 +16,6 @@ final class Idioma {
         EN.put("Sistema", "System");
         EN.put("Imagen", "Display");
         EN.put("Controles", "Controls");
-        EN.put("Créditos", "Credits");
         EN.put("Jugar", "Play");
         EN.put("Opciones", "Options");
         EN.put("Backup", "Backup");
@@ -28,62 +27,39 @@ final class Idioma {
         EN.put("Desactivados", "Disabled");
         EN.put("Ocultar", "Hide");
         EN.put("Mostrar", "Show");
-        EN.put("Nítido", "Sharp");
-        EN.put("Estirar", "Stretch");
         EN.put("Auto (Pantalla)", "Auto (Screen)");
         EN.put("4:3 Real", "True 4:3");
         EN.put("1:1 (Cuadrado)", "1:1 (Square)");
         EN.put("Cancelar", "Cancel");
         EN.put("Restablecer", "Reset");
-        EN.put("Cerrar", "Close");
-        EN.put("Borrar aviso", "Dismiss");
 
         // Ayudas
         EN.put("◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir", "◀ ▶ choose  ·  Ⓐ open  ·  Ⓑ exit");
         EN.put("Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver", "Ⓐ / ◀ ▶ change  ·  L1 / R1 section  ·  Ⓑ back");
         EN.put("◀ ▶ elegir  ·  Ⓐ confirmar  ·  Ⓑ cancelar", "◀ ▶ choose  ·  Ⓐ confirm  ·  Ⓑ cancel");
-        EN.put("Ⓐ(der) / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ(abj) volver", "Ⓐ(right) / ◀ ▶ change  ·  L1 / R1 section  ·  Ⓑ(bottom) back");
-        EN.put("◀ ▶ elegir  ·  Ⓐ(der) abrir  ·  Ⓑ(abj) salir", "◀ ▶ choose  ·  Ⓐ(right) open  ·  Ⓑ(bottom) exit");
-        EN.put("◀ ▶ elegir  ·  Ⓐ(der) confirmar  ·  Ⓑ(abj) cancelar", "◀ ▶ choose  ·  Ⓐ(right) confirm  ·  Ⓑ(bottom) cancel");
 
         // Diálogo salir
         EN.put("¿Quieres salir?", "Exit launcher?");
         EN.put("Se cerrará el lanzador de Mardestrella.", "The Mardestrella launcher will close.");
 
-        // Errores / diagnóstico
-        EN.put("⚠ Ver último error", "⚠ View last error");
-        EN.put("⚠ Ver diagnóstico", "⚠ View diagnostics");
-        EN.put("Último error detectado", "Last detected error");
-        EN.put("Diagnóstico del último arranque", "Last launch diagnostics");
-        EN.put("🛡 Modo seguro", "🛡 Safe mode");
-        EN.put("Modo seguro (sin hooks)", "Safe mode (no hooks)");
-        EN.put("Modo seguro activo (sin hooks nativos)", "Safe mode active (native hooks disabled)");
-        EN.put("Hooks nativos activados.", "Native hooks activated.");
-        EN.put("Modo seguro: reinicia el juego para aplicar.", "Safe mode: restart game to apply.");
-
         // Opciones - Juego
-        EN.put("▶  Jugar ahora", "▶  Play now");
-        EN.put("💾  Copias de seguridad (Backup)", "💾  Save Backups");
         EN.put("▶  Reanudar partida", "▶  Resume game");
         EN.put("⌂  Volver al Launcher", "⌂  Back to Launcher");
         EN.put("✕  Salir del juego", "✕  Quit game");
 
-        // Opciones - Sistema
+        // Opciones - Sistema / Audio
         EN.put("Idioma", "Language");
         EN.put("Contador de FPS", "FPS counter");
         EN.put("Música del lanzador", "Launcher music");
         EN.put("🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)", "🎵  Choose launcher music (.mp3 / .ogg / .wav)");
-        EN.put("✕  Quitar música personalizada", "✕  Clear custom music");
         EN.put("✕  Volver a la música del juego", "✕  Restore game music");
         EN.put("Música: desactivada", "Music: off");
         EN.put("Música: sin pista disponible", "Music: no track available");
-        EN.put("Música: sin pista seleccionada", "Music: no track selected");
         EN.put("Música: reproduciendo pista personalizada", "Music: playing custom track");
         EN.put("Música: tema de Sea of Stars (del APK)", "Music: Sea of Stars theme (from APK)");
 
         // Opciones - Imagen
         EN.put("Relación de aspecto", "Aspect ratio");
-        EN.put("Zoom / FOV", "Zoom / FOV");
         EN.put("Zoom de cámara", "Camera zoom");
         EN.put("Filtrado de píxel", "Pixel filtering");
         EN.put("Ajuste de pantalla", "Screen fit");
@@ -92,9 +68,7 @@ final class Idioma {
         EN.put("Intensidad del filtro", "Filter intensity");
         EN.put("Barras de cinemática", "Cutscene bars");
         EN.put("Ignorar Safe Area", "Ignore Safe Area");
-        EN.put("Escalado Pixel-Perfect", "Pixel-Perfect scaling");
         EN.put("Frecuencia objetivo", "Target frame rate");
-        EN.put("Los cambios se aplican al instante dentro del juego.", "Changes apply live while playing.");
 
         // Zoom Sea of Stars
         EN.put("75% (Amplio 480p)", "75% (Wide 480p)");
@@ -125,15 +99,12 @@ final class Idioma {
         EN.put("Disposición de mando", "Controller layout");
         EN.put("Nintendo (Estándar RG477M)", "Nintendo (RG477M Standard)");
         EN.put("Xbox (A/B y X/Y intercambiados)", "Xbox (A/B & X/Y swapped)");
-        EN.put("Xbox (A abajo / B der.)", "Xbox (A bottom / B right)");
-        EN.put("Nintendo (A der. / B abajo)", "Nintendo (A right / B bottom)");
         EN.put("Vibración", "Vibration");
         EN.put("📳  Probar vibración", "📳  Test vibration");
 
         // Guardado / Carga / Inicio rápido / Intro
         EN.put("Inicio rápido", "Quick Load");
         EN.put("Inicio rápido (sin partidas)", "Quick Load (no saves)");
-        EN.put("⚡  Inicio rápido (última partida)", "⚡  Quick Load (latest save)");
         EN.put("💾  Guardar partida", "💾  Save game");
         EN.put("📂  Cargar partida", "📂  Load game");
         EN.put("Guardado rápido (Autoguardado)", "Quick Save (Autosave)");
@@ -161,14 +132,8 @@ final class Idioma {
 
         // Backup
         EN.put("Copias de seguridad", "Save Backups");
-        EN.put("Exportar partidas (.zip)", "Export saves (.zip)");
-        EN.put("Importar partidas (.zip)", "Import saves (.zip)");
         EN.put("Volver", "Back");
         EN.put("No se encontraron partidas en el almacenamiento de la app.", "No save files were found in app storage.");
-        EN.put("Copia exportada correctamente.", "Backup exported successfully.");
-        EN.put("Copia importada correctamente.", "Backup imported successfully.");
-        EN.put("Error al exportar la copia.", "Failed to export backup.");
-        EN.put("Error al importar la copia.", "Failed to import backup.");
 
         // v1.0.10: Turbo, Música, Auto-backup, Perfil, Trucos y Estadísticas
         EN.put("Extras", "Extras");
@@ -190,16 +155,8 @@ final class Idioma {
         EN.put("Auto-backup al salir", "Auto-backup on exit");
         EN.put("Auto-backup", "Auto-backup");
         EN.put("Sin copia", "No backup");
-        EN.put("⚡  Restaurar copia automática", "⚡  Restore auto-backup");
-        EN.put("⚡  Crear copia automática ahora", "⚡  Create auto-backup now");
-        EN.put("Copia automática restaurada.", "Auto-backup restored.");
-        EN.put("Copia automática creada.", "Auto-backup created.");
-        EN.put("No hay copia automática todavía.", "No auto-backup exists yet.");
-        EN.put("Error al restaurar la copia automática.", "Failed to restore auto-backup.");
         EN.put("📱  Aplicar perfil detectado", "📱  Apply detected profile");
         EN.put("Perfil aplicado:", "Profile applied:");
-        EN.put("★  Trucos y ayudas", "★  Cheats & assists");
-        EN.put("🏆  Estadísticas y logros", "🏆  Stats & achievements");
         EN.put("♥  Curar grupo al 100% (HP y MP)", "♥  Full heal party (HP & MP)");
         EN.put("Invencibilidad (Sin daño)", "Invincibility (No damage)");
         EN.put("Multiplicador de daño", "Damage multiplier");
@@ -220,7 +177,6 @@ final class Idioma {
         EN.put("Guardados / Derrotas", "Saves / Deaths");
         EN.put("Logros desbloqueados", "Achievements unlocked");
         EN.put("Consola detectada", "Detected device");
-        EN.put("Resolución / Turbo", "Resolution / Turbo");
 
         // v1.0.12: Logros + Audio/Brillo/Idioma sincronizados
         EN.put("Logros", "Achievements");
@@ -252,6 +208,33 @@ final class Idioma {
         EN.put("Fantasía 16-bit (SNES)", "16-bit Fantasy (SNES)");
         EN.put("Cuento Sepia", "Storybook Sepia");
         EN.put("Alto Contraste OLED", "OLED High Contrast");
+
+        // v1.0.16: PostProcess GPU, Timed Hits Assist, Stick tuning y carpeta Syncthing SAF
+        EN.put("Saturación (GPU)", "Saturation (GPU)");
+        EN.put("Contraste (GPU)", "Contrast (GPU)");
+        EN.put("Bloom mágico (GPU)", "Magic Bloom (GPU)");
+        EN.put("Apagado", "Off");
+        EN.put("+45% (Vívido)", "+45% (Vivid)");
+        EN.put("+30% (OLED)", "+30% (OLED)");
+        EN.put("Asistencia golpes rítmicos", "Timed hits assist");
+        EN.put("Desactivada", "Off");
+        EN.put("Vibración de aviso", "Haptic cue");
+        EN.put("Ventana +50% + Vibración", "Wide window +50% + Haptic");
+        EN.put("Automático (100%)", "Auto (100%)");
+        EN.put("Zona muerta del stick", "Stick deadzone");
+        EN.put("Sensibilidad del stick", "Stick sensitivity");
+        EN.put("75% (Suave)", "75% (Soft)");
+        EN.put("125% (Rápido)", "125% (Fast)");
+        EN.put("150% (Muy rápido)", "150% (Very fast)");
+        EN.put("📁  Carpeta Syncthing / fija", "📁  Syncthing / fixed folder");
+        EN.put("📁  Carpeta:", "📁  Folder:");
+        EN.put("⬆  Guardar en carpeta (.sos)", "⬆  Save to folder (.sos)");
+        EN.put("⬇  Cargar desde carpeta (.sos)", "⬇  Load from folder (.sos)");
+        EN.put("Partidas guardadas en la carpeta.", "Saves written to folder.");
+        EN.put("Partidas cargadas desde la carpeta.", "Saves loaded from folder.");
+        EN.put("No hay partidas .sos en la carpeta.", "No .sos saves found in folder.");
+        EN.put("Sin permisos en la carpeta. Vuelve a elegirla.", "Folder permission missing. Please select it again.");
+        EN.put("Carpeta configurada:", "Folder configured:");
     }
 
     private Idioma() {}

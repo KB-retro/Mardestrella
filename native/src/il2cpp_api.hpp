@@ -109,6 +109,19 @@ inline bool FindFieldOffset(Class* klass, const char* name, std::size_t& outOffs
     return true;
 }
 
+inline bool FindFieldOffsetHierarchy(Class* klass, const char* name, std::size_t& outOffset) {
+    Class* cur = klass;
+    for (int depth = 0; depth < 6 && cur; ++depth) {
+        Field* f = g.class_get_field_from_name(cur, name);
+        if (f) {
+            outOffset = g.field_get_offset(f);
+            return true;
+        }
+        cur = g.class_get_parent ? g.class_get_parent(cur) : nullptr;
+    }
+    return false;
+}
+
 inline bool IsFieldStatic(Field* f) {
     return f && g.field_get_flags && (g.field_get_flags(f) & 0x0010) != 0;
 }

@@ -132,7 +132,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.15 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.16 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -1606,6 +1606,228 @@ void ProcessSaveLoadRequests() {
     }
 }
 
+// v1.0.16: Real GPU Color Grading & Bloom (PostProcessManager / ColorAdjustments / Bloom) + InputManager deadzone
+std::size_t g_offPpLevelVol = 0;
+bool g_hasPpLevelVol = false;
+void* (*fnVolGetProfile)(void* vol, const void* method) = nullptr;
+std::size_t g_offProfileComponents = 0;
+bool g_hasProfileComponents = false;
+il2cpp::Class* g_clsColorAdj = nullptr;
+std::size_t g_offColorAdjSat = 0;
+bool g_hasColorAdjSat = false;
+std::size_t g_offColorAdjCon = 0;
+bool g_hasColorAdjCon = false;
+il2cpp::Class* g_clsBloom = nullptr;
+std::size_t g_offBloomIntensity = 0;
+bool g_hasBloomIntensity = false;
+
+void* g_lastPpProfile = nullptr;
+uint32_t g_appliedTuningGen = 0;
+uint32_t g_appliedDzGen = 0;
+bool g_ppModified = false;
+bool g_hasOrigSat = false;
+float g_origSat = 0.0f;
+uint8_t g_origSatOvr = 0;
+bool g_hasOrigCon = false;
+float g_origCon = 0.0f;
+uint8_t g_origConOvr = 0;
+bool g_hasOrigBloom = false;
+float g_origBloom = 0.0f;
+uint8_t g_origBloomOvr = 0;
+
+il2cpp::Class* g_clsInputMgr = nullptr;
+std::size_t g_offInputDeadZone = 0;
+bool g_hasInputDeadZone = false;
+
+// v1.0.16: Timed Hits Assist hooks
+std::size_t g_offTimedWinMult = 0;
+bool g_hasTimedWinMult = false;
+void (*origTimedSetWinMult)(void* self, float mult, const void* method) = nullptr;
+void (*origTimedBeginInput)(void* self, const void* method) = nullptr;
+void (*origAbstractAttackFlash)(void* self, const void* method) = nullptr;
+void (*origTimedAttackFlash)(void* self, const void* method) = nullptr;
+void (*origTimedBlockFlash)(void* self, const void* method) = nullptr;
+uint8_t (*origCanAutoTimeHit)(void* self, void* moveDef, const void* method) = nullptr;
+uint8_t (*origCanAutoTimeBlock)(void* self, const void* method) = nullptr;
+std::atomic<int64_t> g_lastTimedCueMs{0};
+
+void ModifyFloatVolumeParam(void* paramObj, bool restoreOrig, float targetVal, uint8_t targetOvr,
+                            bool& hasOrig, float& origVal, uint8_t& origOvr) {
+    if (!paramObj || !il2cpp::g.object_get_class) return;
+    il2cpp::Class* pcls = il2cpp::g.object_get_class(paramObj);
+    if (!pcls) return;
+    std::size_t offOvr = 0;
+    std::size_t offVal = 0;
+    if (!il2cpp::FindFieldOffsetHierarchy(pcls, "m_OverrideState", offOvr) ||
+        !il2cpp::FindFieldOffsetHierarchy(pcls, "m_Value", offVal)) {
+        return;
+    }
+    if (!hasOrig) {
+        origOvr = FieldAt<uint8_t>(paramObj, offOvr);
+        origVal = FieldAt<float>(paramObj, offVal);
+        hasOrig = true;
+    }
+    if (restoreOrig) {
+        FieldAt<uint8_t>(paramObj, offOvr) = origOvr;
+        FieldAt<float>(paramObj, offVal) = origVal;
+    } else {
+        FieldAt<uint8_t>(paramObj, offOvr) = targetOvr;
+        FieldAt<float>(paramObj, offVal) = targetVal;
+    }
+}
+
+void ApplyPostProcessAndInputIfNeeded() {
+    const uint32_t tgen = config::g.tuningGen.load(std::memory_order_acquire);
+
+    // 1. InputManager.joystickDeadZone
+    if (tgen != g_appliedDzGen && g_clsInputMgr && g_hasInputDeadZone) {
+        void* im = il2cpp::GetManagerInstance(g_clsInputMgr);
+        if (IsUnityObjectAlive(im)) {
+            const float dz = std::clamp(config::g.stickDeadzonePct.load(std::memory_order_relaxed), 5, 30) / 100.0f;
+            FieldAt<float>(im, g_offInputDeadZone) = dz;
+            g_appliedDzGen = tgen;
+            LOGI("Applied InputManager.joystickDeadZone=%.2f", dz);
+        }
+    }
+
+    // 2. PostProcessManager.levelVolume -> VolumeProfile.components (ColorAdjustments & Bloom)
+    if (!g_clsPostProcMgr || !g_hasPpLevelVol || !fnVolGetProfile || !g_hasProfileComponents) return;
+    void* ppm = il2cpp::GetManagerInstance(g_clsPostProcMgr);
+    if (!IsUnityObjectAlive(ppm)) return;
+    void* vol = FieldAt<void*>(ppm, g_offPpLevelVol);
+    if (!IsUnityObjectAlive(vol)) return;
+    void* profile = fnVolGetProfile(vol, nullptr);
+    if (!IsUnityObjectAlive(profile)) return;
+
+    const bool profileChanged = (profile != g_lastPpProfile);
+    if (profileChanged) {
+        g_lastPpProfile = profile;
+        g_hasOrigSat = false;
+        g_hasOrigCon = false;
+        g_hasOrigBloom = false;
+        g_ppModified = false;
+    }
+
+    const int sat = config::g.ppSaturation.load(std::memory_order_relaxed);
+    const int con = config::g.ppContrast.load(std::memory_order_relaxed);
+    const int bloomPct = config::g.ppBloomPct.load(std::memory_order_relaxed);
+    const bool isDefault = (sat == 0 && con == 0 && bloomPct == 100);
+
+    if (!profileChanged && tgen == g_appliedTuningGen) return;
+    if (isDefault && !g_ppModified) {
+        g_appliedTuningGen = tgen;
+        return;
+    }
+
+    void* listObj = FieldAt<void*>(profile, g_offProfileComponents);
+    if (!listObj || !il2cpp::g.object_get_class) return;
+    il2cpp::Class* listCls = il2cpp::g.object_get_class(listObj);
+    if (!listCls) return;
+    std::size_t offItems = 0, offSize = 0;
+    if (!il2cpp::FindFieldOffset(listCls, "_items", offItems) ||
+        !il2cpp::FindFieldOffset(listCls, "_size", offSize)) {
+        return;
+    }
+    void* items = FieldAt<void*>(listObj, offItems);
+    const int32_t size = FieldAt<int32_t>(listObj, offSize);
+    if (!items || size <= 0) return;
+
+    uint32_t arrLen = il2cpp::g.array_length
+            ? il2cpp::g.array_length(items)
+            : *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(items) + 0x18);
+    const int32_t count = std::min<int32_t>(size, static_cast<int32_t>(std::min<uint32_t>(arrLen, 64u)));
+    auto** comps = reinterpret_cast<void**>(static_cast<uint8_t*>(items) + 0x20);
+
+    for (int32_t i = 0; i < count; ++i) {
+        void* comp = comps[i];
+        if (!IsUnityObjectAlive(comp)) continue;
+        if (g_clsColorAdj && il2cpp::IsInstanceOf(comp, g_clsColorAdj)) {
+            if (g_hasColorAdjSat) {
+                void* p = FieldAt<void*>(comp, g_offColorAdjSat);
+                const float base = g_hasOrigSat ? g_origSat : 0.0f;
+                const float target = std::clamp(base + static_cast<float>(sat), -100.0f, 100.0f);
+                ModifyFloatVolumeParam(p, sat == 0, target, 1, g_hasOrigSat, g_origSat, g_origSatOvr);
+            }
+            if (g_hasColorAdjCon) {
+                void* p = FieldAt<void*>(comp, g_offColorAdjCon);
+                const float base = g_hasOrigCon ? g_origCon : 0.0f;
+                const float target = std::clamp(base + static_cast<float>(con), -100.0f, 100.0f);
+                ModifyFloatVolumeParam(p, con == 0, target, 1, g_hasOrigCon, g_origCon, g_origConOvr);
+            }
+        } else if (g_clsBloom && il2cpp::IsInstanceOf(comp, g_clsBloom)) {
+            if (g_hasBloomIntensity) {
+                void* p = FieldAt<void*>(comp, g_offBloomIntensity);
+                float base = g_hasOrigBloom ? g_origBloom : 0.45f;
+                if (base <= 0.001f) base = 0.45f;
+                const float target = (bloomPct == 0)
+                        ? 0.0f
+                        : std::clamp(std::max(0.15f, base) * (bloomPct / 100.0f), 0.0f, 4.0f);
+                ModifyFloatVolumeParam(p, bloomPct == 100, target, 1, g_hasOrigBloom, g_origBloom, g_origBloomOvr);
+            }
+        }
+    }
+
+    g_ppModified = !isDefault;
+    g_appliedTuningGen = tgen;
+    LOGI("Applied PostProcess tuning: sat=%d con=%d bloom=%d%%", sat, con, bloomPct);
+}
+
+void FireTimedHitCue(bool isBlock) {
+    const int assist = config::g.timedHitAssist.load(std::memory_order_relaxed);
+    if (assist != 1 && assist != 2) return;
+    const int64_t now = MonotonicNowMs();
+    const int64_t prev = g_lastTimedCueMs.load(std::memory_order_relaxed);
+    if (now - prev < 90) return;
+    g_lastTimedCueMs.store(now, std::memory_order_relaxed);
+    if (isBlock) {
+        jni_bridge::TriggerVibration(0.88f, 0.075f, 0);
+    } else {
+        jni_bridge::TriggerVibration(0.62f, 0.055f, 1);
+    }
+}
+
+void HookTimedSetWinMult(void* self, float mult, const void* method) {
+    if (config::g.timedHitAssist.load(std::memory_order_relaxed) == 2 && mult > 0.05f) {
+        mult = std::min(2.5f, mult * 1.5f);
+    }
+    origTimedSetWinMult(self, mult, method);
+}
+
+void HookTimedBeginInput(void* self, const void* method) {
+    origTimedBeginInput(self, method);
+    if (self && g_hasTimedWinMult && config::g.timedHitAssist.load(std::memory_order_relaxed) == 2) {
+        float& m = FieldAt<float>(self, g_offTimedWinMult);
+        if (m > 0.05f && m < 1.45f) {
+            m = std::min(2.5f, m * 1.5f);
+        }
+    }
+}
+
+void HookAbstractAttackFlash(void* self, const void* method) {
+    origAbstractAttackFlash(self, method);
+    FireTimedHitCue(false);
+}
+
+void HookTimedAttackFlash(void* self, const void* method) {
+    origTimedAttackFlash(self, method);
+    FireTimedHitCue(false);
+}
+
+void HookTimedBlockFlash(void* self, const void* method) {
+    origTimedBlockFlash(self, method);
+    FireTimedHitCue(true);
+}
+
+uint8_t HookCanAutoTimeHit(void* self, void* moveDef, const void* method) {
+    if (config::g.timedHitAssist.load(std::memory_order_relaxed) == 3) return 1;
+    return origCanAutoTimeHit(self, moveDef, method);
+}
+
+uint8_t HookCanAutoTimeBlock(void* self, const void* method) {
+    if (config::g.timedHitAssist.load(std::memory_order_relaxed) == 3) return 1;
+    return origCanAutoTimeBlock(self, method);
+}
+
 void HookMobileLateUpdate(void* self, const void* method) {
     if (!g_mainHooksInstalled.exchange(true)) {
         InstallRemainingHooksOnMainThread();
@@ -1614,6 +1836,7 @@ void HookMobileLateUpdate(void* self, const void* method) {
     ApplyUrpSettingsIfNeeded();
     ApplyTurboIfNeeded();
     ApplyGameOptionsIfNeeded();
+    ApplyPostProcessAndInputIfNeeded();
     ProcessCheatActions();
     ProcessSaveLoadRequests();
     if (g_achLocPending.load(std::memory_order_relaxed)) {
@@ -2380,6 +2603,46 @@ void InstallRemainingHooksOnMainThread() {
     if (auto* cls = il2cpp::FindClass("", "LevelDefinition")) {
         g_hasLevelDefId = il2cpp::FindFieldOffset(cls, "levelId", g_offLevelDefId);
         g_hasLevelDefNameLocId = il2cpp::FindFieldOffset(cls, "levelNameLocId", g_offLevelDefNameLocId);
+    }
+
+    // 16. v1.0.16: Real GPU Color Grading & Bloom, InputManager deadzone, Timed Hits Assist
+    if (g_clsPostProcMgr) {
+        g_hasPpLevelVol = il2cpp::FindFieldOffset(g_clsPostProcMgr, "levelVolume", g_offPpLevelVol);
+    }
+    if (auto* clsVol = il2cpp::FindClass("UnityEngine.Rendering", "Volume")) {
+        fnVolGetProfile = reinterpret_cast<decltype(fnVolGetProfile)>(il2cpp::FindMethodPtr(clsVol, "get_profile", 0));
+    }
+    if (auto* clsProf = il2cpp::FindClass("UnityEngine.Rendering", "VolumeProfile")) {
+        g_hasProfileComponents = il2cpp::FindFieldOffset(clsProf, "components", g_offProfileComponents);
+    }
+    g_clsColorAdj = il2cpp::FindClass("UnityEngine.Rendering.Universal", "ColorAdjustments");
+    if (g_clsColorAdj) {
+        g_hasColorAdjSat = il2cpp::FindFieldOffset(g_clsColorAdj, "saturation", g_offColorAdjSat);
+        g_hasColorAdjCon = il2cpp::FindFieldOffset(g_clsColorAdj, "contrast", g_offColorAdjCon);
+    }
+    g_clsBloom = il2cpp::FindClass("UnityEngine.Rendering.Universal", "Bloom");
+    if (g_clsBloom) {
+        g_hasBloomIntensity = il2cpp::FindFieldOffset(g_clsBloom, "intensity", g_offBloomIntensity);
+    }
+    g_clsInputMgr = il2cpp::FindClass("", "InputManager");
+    if (g_clsInputMgr) {
+        g_hasInputDeadZone = il2cpp::FindFieldOffset(g_clsInputMgr, "joystickDeadZone", g_offInputDeadZone);
+    }
+    if (auto* cls = il2cpp::FindClass("", "TimedInputHandler")) {
+        g_hasTimedWinMult = il2cpp::FindFieldOffset(cls, "windowDurationMultiplier", g_offTimedWinMult);
+        HookFn(il2cpp::FindMethodPtr(cls, "SetWindowDurationMultiplier", 1), HookTimedSetWinMult, &origTimedSetWinMult, "TimedInputHandler.SetWindowDurationMultiplier");
+        HookFn(il2cpp::FindMethodPtr(cls, "BeginInputPhase", 0), HookTimedBeginInput, &origTimedBeginInput, "TimedInputHandler.BeginInputPhase");
+    }
+    if (auto* cls = il2cpp::FindClass("", "AbstractTimedAttackHandler")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "DoTimedHitIndicatorFlash", 0), HookAbstractAttackFlash, &origAbstractAttackFlash, "AbstractTimedAttackHandler.DoTimedHitIndicatorFlash");
+        HookFn(il2cpp::FindMethodPtr(cls, "CanAutoTimeHit", 1), HookCanAutoTimeHit, &origCanAutoTimeHit, "AbstractTimedAttackHandler.CanAutoTimeHit");
+    }
+    if (auto* cls = il2cpp::FindClass("", "TimedAttackHandler")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "DoTimedHitIndicatorFlash", 0), HookTimedAttackFlash, &origTimedAttackFlash, "TimedAttackHandler.DoTimedHitIndicatorFlash");
+    }
+    if (auto* cls = il2cpp::FindClass("", "TimedBlockHandler")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "DoTimedHitIndicatorFlash", 0), HookTimedBlockFlash, &origTimedBlockFlash, "TimedBlockHandler.DoTimedHitIndicatorFlash");
+        HookFn(il2cpp::FindMethodPtr(cls, "CanAutoTimeBlock", 0), HookCanAutoTimeBlock, &origCanAutoTimeBlock, "TimedBlockHandler.CanAutoTimeBlock");
     }
 
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());

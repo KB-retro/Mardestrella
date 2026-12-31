@@ -57,8 +57,24 @@ public final class MardestrellaBridge {
             );
             applyExtras(c);
             applyGameOptions(c);
+            applyDisplayTuning(c);
         } catch (Throwable t) {
             Log.e(TAG, "Error en nativeApplyConfig", t);
+        }
+    }
+
+    public static void applyDisplayTuning(Context c) {
+        if (!cargado) return;
+        try {
+            nativeApplyDisplayTuning(
+                    Ajustes.ppSaturation(c),
+                    Ajustes.ppContrast(c),
+                    Ajustes.ppBloomPct(c),
+                    Ajustes.timedHitAssist(c),
+                    Ajustes.stickDeadzonePct(c)
+            );
+        } catch (Throwable t) {
+            Log.e(TAG, "Error en nativeApplyDisplayTuning", t);
         }
     }
 
@@ -196,4 +212,11 @@ public final class MardestrellaBridge {
     private static native void nativeHealParty();
     private static native void nativeSetDifficulty(int mode);
     private static native void nativeSetQuickMenuOpen(boolean open);
+    private static native void nativeApplyDisplayTuning(
+            int sat,
+            int contrast,
+            int bloomPct,
+            int timedHitAssist,
+            int stickDeadzonePct
+    );
 }

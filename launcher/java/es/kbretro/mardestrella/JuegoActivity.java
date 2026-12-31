@@ -844,6 +844,18 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         aplicarLive();
                     }
                 });
+                filaOpcion(Idioma.t(c, "Saturación (GPU)"), Idioma.ta(c, Ajustes.PP_SAT_ES), new Valor() {
+                    public int leer() { return Ajustes.ppSaturationIdx(c); }
+                    public void poner(int v) { Ajustes.setPpSaturationIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Contraste (GPU)"), Idioma.ta(c, Ajustes.PP_CON_ES), new Valor() {
+                    public int leer() { return Ajustes.ppContrastIdx(c); }
+                    public void poner(int v) { Ajustes.setPpContrastIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Bloom mágico (GPU)"), Idioma.ta(c, Ajustes.PP_BLOOM_ES), new Valor() {
+                    public int leer() { return Ajustes.ppBloomIdx(c); }
+                    public void poner(int v) { Ajustes.setPpBloomIdx(c, v); aplicarLive(); }
+                });
                 filaOpcion(Idioma.t(c, "Filtrado de píxel"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
                     public int leer() { return Ajustes.upscalerMode(c); }
                     public void poner(int v) { Ajustes.setUpscalerMode(c, v); aplicarLive(); }
@@ -929,6 +941,18 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         Ajustes.setPadLayout(c, v);
                         if (ayudaMenu != null) ayudaMenu.setText(Ajustes.ayudaOpciones(c));
                     }
+                });
+                filaOpcion(Idioma.t(c, "Asistencia golpes rítmicos"), Idioma.ta(c, Ajustes.TIMED_HIT_ES), new Valor() {
+                    public int leer() { return Ajustes.timedHitAssist(c); }
+                    public void poner(int v) { Ajustes.setTimedHitAssist(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Zona muerta del stick"), Idioma.ta(c, Ajustes.STICK_DZ_ES), new Valor() {
+                    public int leer() { return Ajustes.stickDeadzoneIdx(c); }
+                    public void poner(int v) { Ajustes.setStickDeadzoneIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Sensibilidad del stick"), Idioma.ta(c, Ajustes.STICK_SENS_ES), new Valor() {
+                    public int leer() { return Ajustes.stickSensIdx(c); }
+                    public void poner(int v) { Ajustes.setStickSensIdx(c, v); aplicarLive(); }
                 });
                 filaOpcion(Idioma.t(c, "Atajo Turbo"), Idioma.ta(c, Ajustes.TURBO_KEY_ES), new Valor() {
                     public int leer() { return Ajustes.turboKey(c); }
@@ -1476,12 +1500,21 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         return super.onTouchEvent(event);
     }
 
+    private static float[] rescaleStick(float x, float y, float dz, float sens) {
+        float mag = (float) Math.hypot(x, y);
+        if (mag <= dz || mag < 1e-5f) return new float[] { 0f, 0f };
+        float norm = (mag - dz) / Math.max(0.01f, 1f - dz);
+        float scaled = Math.min(1f, norm * sens);
+        float k = scaled / mag;
+        return new float[] { x * k, y * k };
+    }
+
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (menuAbierto && event != null) {
+        if (event != null) {
             int src = event.getSource();
             boolean esMando = (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
                     || (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
-            if (esMando) {
+            if (menuAbierto && esMando) {
                 float y = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_Y))
                         ? event.getAxisValue(MotionEvent.AXIS_HAT_Y) : event.getAxisValue(MotionEvent.AXIS_Y);
                 float x = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_X))
@@ -1500,6 +1533,57 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     ultimoStickHMs = 0L;
                 }
                 return true;
+            }
+            if (!menuAbierto && mUnityPlayer != null && esMando && event.getAction() == MotionEvent.ACTION_MOVE) {
+                int dzPct = Ajustes.stickDeadzonePct(this);
+                int sensPct = Ajustes.stickSensPct(this);
+                int pCount = event.getPointerCount();
+                if ((dzPct != 15 || sensPct != 100) && pCount > 0) {
+                    float dz = dzPct / 100f;
+                    float sens = sensPct / 100f;
+                    MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[pCount];
+                    MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[pCount];
+                    for (int i = 0; i < pCount; i++) {
+                        props[i] = new MotionEvent.PointerProperties();
+                        event.getPointerProperties(i, props[i]);
+                        coords[i] = new MotionEvent.PointerCoords();
+                        event.getPointerCoords(i, coords[i]);
+                        float[] left = rescaleStick(
+                                event.getAxisValue(MotionEvent.AXIS_X, i),
+                                event.getAxisValue(MotionEvent.AXIS_Y, i),
+                                dz, sens);
+                        float[] right = rescaleStick(
+                                event.getAxisValue(MotionEvent.AXIS_Z, i),
+                                event.getAxisValue(MotionEvent.AXIS_RZ, i),
+                                dz, sens);
+                        coords[i].setAxisValue(MotionEvent.AXIS_X, left[0]);
+                        coords[i].setAxisValue(MotionEvent.AXIS_Y, left[1]);
+                        coords[i].setAxisValue(MotionEvent.AXIS_Z, right[0]);
+                        coords[i].setAxisValue(MotionEvent.AXIS_RZ, right[1]);
+                    }
+                    MotionEvent remapped = MotionEvent.obtain(
+                            event.getDownTime(),
+                            event.getEventTime(),
+                            event.getAction(),
+                            pCount,
+                            props,
+                            coords,
+                            event.getMetaState(),
+                            event.getButtonState(),
+                            event.getXPrecision(),
+                            event.getYPrecision(),
+                            event.getDeviceId(),
+                            event.getEdgeFlags(),
+                            src,
+                            event.getFlags());
+                    if (remapped != null) {
+                        try {
+                            return mUnityPlayer.injectEvent(remapped);
+                        } finally {
+                            remapped.recycle();
+                        }
+                    }
+                }
             }
         }
         return super.dispatchGenericMotionEvent(event);

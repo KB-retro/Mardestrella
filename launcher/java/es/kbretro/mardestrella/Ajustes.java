@@ -1,8 +1,12 @@
 package es.kbretro.mardestrella;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.DocumentsContract;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 
@@ -11,6 +15,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -30,7 +35,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.15";
+    static final String VERSION = "1.0.16";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -75,6 +80,16 @@ final class Ajustes {
     // v1.0.15: Mostrar logros ocultos en la pestaña Logros
     private static final String K_SHOW_HIDDEN_ACH = "show_hidden_ach";
 
+    // v1.0.16: PostProcess GPU (ColorAdjustments/Bloom), Timed Hits Assist, Stick Deadzone/Sensitivity, Syncthing SAF
+    private static final String K_PP_SAT          = "pp_sat";             // 0..5 -> -30..+45 (default 2 = 0%)
+    private static final String K_PP_CON          = "pp_con";             // 0..5 -> -20..+30 (default 2 = 0%)
+    private static final String K_PP_BLOOM        = "pp_bloom";           // 0..4 -> 0..200% (default 2 = 100%)
+    private static final String K_TIMED_HIT       = "timed_hit_assist";   // 0..3
+    private static final String K_STICK_DZ        = "stick_deadzone";     // 0..5 -> 5..30% (default 2 = 15%)
+    private static final String K_STICK_SENS      = "stick_sens";         // 0..3 -> 75..150% (default 1 = 100%)
+    private static final String K_SYNC_TREE_URI   = "sync_tree_uri";
+    private static final String K_SYNC_TREE_NAME  = "sync_tree_name";
+
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
     private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..12
     private static final String K_CRT             = "crt_enabled";
@@ -113,6 +128,18 @@ final class Ajustes {
     static final String[] BRIGHT_ES = {
             "50%", "60%", "70%", "80%", "90%", "100% (Normal)", "110%", "120%", "130%", "140%", "150%"
     };
+
+    static final int[] PP_SAT_VALS = { -30, -15, 0, 15, 30, 45 };
+    static final String[] PP_SAT_ES = { "-30%", "-15%", "0% (Normal)", "+15%", "+30%", "+45% (Vívido)" };
+    static final int[] PP_CON_VALS = { -20, -10, 0, 10, 20, 30 };
+    static final String[] PP_CON_ES = { "-20%", "-10%", "0% (Normal)", "+10%", "+20%", "+30% (OLED)" };
+    static final int[] PP_BLOOM_VALS = { 0, 50, 100, 150, 200 };
+    static final String[] PP_BLOOM_ES = { "Apagado", "50%", "100% (Normal)", "150%", "200%" };
+    static final String[] TIMED_HIT_ES = { "Desactivada", "Vibración de aviso", "Ventana +50% + Vibración", "Automático (100%)" };
+    static final int[] STICK_DZ_VALS = { 5, 10, 15, 20, 25, 30 };
+    static final String[] STICK_DZ_ES = { "5%", "10%", "15% (Normal)", "20%", "25%", "30%" };
+    static final int[] STICK_SENS_VALS = { 75, 100, 125, 150 };
+    static final String[] STICK_SENS_ES = { "75% (Suave)", "100% (Normal)", "125% (Rápido)", "150% (Muy rápido)" };
 
     static final String[] FILTROS_ES = {
             "Original",
@@ -282,17 +309,19 @@ final class Ajustes {
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
                     .putInt(K_QUICK_LOAD, -1);
-            if (!"1.0.14".equals(prev)) {
+            if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev)) {
                 ed.putBoolean(K_AUTO_BACKUP, false);
             }
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
                     || "1.0.7".equals(prev) || "1.0.8".equals(prev)
                     || "1.0.9".equals(prev) || "1.0.10".equals(prev)
                     || "1.0.11".equals(prev) || "1.0.12".equals(prev)
-                    || "1.0.13".equals(prev) || "1.0.14".equals(prev);
+                    || "1.0.13".equals(prev) || "1.0.14".equals(prev)
+                    || "1.0.15".equals(prev);
             if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
                     && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
-                    && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)) {
+                    && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)
+                    && !"1.0.15".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
@@ -346,6 +375,11 @@ final class Ajustes {
             sb.append("volAmbience=").append(volAmbience(c)).append('\n');
             sb.append("brightness=").append(brightnessPct(c)).append('\n');
             sb.append("gameLang=").append(language(c)).append('\n');
+            sb.append("ppSaturation=").append(ppSaturation(c)).append('\n');
+            sb.append("ppContrast=").append(ppContrast(c)).append('\n');
+            sb.append("ppBloomPct=").append(ppBloomPct(c)).append('\n');
+            sb.append("timedHitAssist=").append(timedHitAssist(c)).append('\n');
+            sb.append("stickDeadzonePct=").append(stickDeadzonePct(c)).append('\n');
             int ql = pendingQuickLoad(c);
             if (ql >= 0) {
                 sb.append("quickLoadSlot=").append(ql).append('\n');
@@ -808,6 +842,11 @@ final class Ajustes {
                 if (target.exists()) target.delete();
                 if (tmp.renameTo(target)) {
                     prefs(c).edit().putLong(K_AUTO_BACKUP_TS, System.currentTimeMillis()).apply();
+                    try {
+                        if (!syncTreeUri(c).isEmpty()) {
+                            guardarEnCarpetaSync(c);
+                        }
+                    } catch (Throwable ignored) {}
                     return count[0];
                 }
             }
@@ -816,6 +855,120 @@ final class Ajustes {
         } catch (Throwable ignored) {
             if (tmp.exists()) tmp.delete();
             return 0;
+        }
+    }
+
+    static String syncTreeUri(Context c) { return prefs(c).getString(K_SYNC_TREE_URI, ""); }
+    static String syncTreeName(Context c) { return prefs(c).getString(K_SYNC_TREE_NAME, ""); }
+    static void setSyncTree(Context c, String uriStr, String displayName) {
+        prefs(c).edit()
+                .putString(K_SYNC_TREE_URI, uriStr == null ? "" : uriStr)
+                .putString(K_SYNC_TREE_NAME, displayName == null ? "" : displayName)
+                .apply();
+    }
+
+    static int guardarEnCarpetaSync(Context c) {
+        String uriStr = syncTreeUri(c);
+        if (uriStr.isEmpty()) return -1;
+        try {
+            Uri treeUri = Uri.parse(uriStr);
+            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId);
+            ContentResolver cr = c.getContentResolver();
+
+            Map<String, String> existingDocIds = new HashMap<>();
+            try (Cursor cur = cr.query(childrenUri,
+                    new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME },
+                    null, null, null)) {
+                if (cur != null) {
+                    while (cur.moveToNext()) {
+                        String docId = cur.getString(0);
+                        String name = cur.getString(1);
+                        if (docId != null && name != null) {
+                            existingDocIds.put(name, docId);
+                        }
+                    }
+                }
+            }
+
+            List<File> saves = new ArrayList<>();
+            escanearSavesRec(carpetaDatos(c), 0, saves);
+            if (saves.isEmpty()) {
+                File intDir = c.getFilesDir();
+                if (intDir != null && !intDir.equals(carpetaDatos(c))) {
+                    escanearSavesRec(intDir, 0, saves);
+                }
+            }
+            if (saves.isEmpty()) return 0;
+
+            byte[] buf = new byte[16384];
+            int count = 0;
+            for (File f : saves) {
+                String name = f.getName();
+                String existId = existingDocIds.get(name);
+                Uri dstUri = (existId != null)
+                        ? DocumentsContract.buildDocumentUriUsingTree(treeUri, existId)
+                        : DocumentsContract.createDocument(cr, parentDocUri, "application/octet-stream", name);
+                if (dstUri == null) continue;
+                try (FileInputStream fis = new FileInputStream(f);
+                     OutputStream os = cr.openOutputStream(dstUri, "wt")) {
+                    if (os == null) continue;
+                    int n;
+                    while ((n = fis.read(buf)) > 0) os.write(buf, 0, n);
+                    os.flush();
+                    count++;
+                }
+            }
+            return count;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    static int cargarDesdeCarpetaSync(Context c) {
+        String uriStr = syncTreeUri(c);
+        if (uriStr.isEmpty()) return -1;
+        try {
+            Uri treeUri = Uri.parse(uriStr);
+            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId);
+            ContentResolver cr = c.getContentResolver();
+
+            File targetDir = carpetaDatos(c);
+            List<File> existing = new ArrayList<>();
+            escanearSavesRec(targetDir, 0, existing);
+            if (!existing.isEmpty() && existing.get(0).getParentFile() != null) {
+                targetDir = existing.get(0).getParentFile();
+            }
+            if (!targetDir.exists()) targetDir.mkdirs();
+
+            byte[] buf = new byte[16384];
+            int count = 0;
+            try (Cursor cur = cr.query(childrenUri,
+                    new String[] { DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME },
+                    null, null, null)) {
+                if (cur == null) return -1;
+                while (cur.moveToNext()) {
+                    String docId = cur.getString(0);
+                    String name = cur.getString(1);
+                    if (docId == null || name == null) continue;
+                    if (!name.toLowerCase(Locale.ROOT).endsWith(".sos")) continue;
+                    if (name.contains("/") || name.contains("\\") || name.contains("..")) continue;
+                    Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                    File out = new File(targetDir, name);
+                    try (InputStream is = cr.openInputStream(docUri);
+                         FileOutputStream fos = new FileOutputStream(out)) {
+                        if (is == null) continue;
+                        int n;
+                        while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                        count++;
+                    }
+                }
+            }
+            return count;
+        } catch (Throwable ignored) {
+            return -1;
         }
     }
 
@@ -956,6 +1109,30 @@ final class Ajustes {
     static int brightnessPct(Context c) { return 50 + brightnessIdx(c) * 10; }
     static void setBrightnessIdx(Context c, int v) { putInt(c, K_BRIGHTNESS, Math.max(0, Math.min(10, v))); }
 
+    // v1.0.16: PostProcess GPU, Timed Hits Assist y ajuste de sticks
+    static int ppSaturationIdx(Context c) { return Math.max(0, Math.min(PP_SAT_VALS.length - 1, prefs(c).getInt(K_PP_SAT, 2))); }
+    static int ppSaturation(Context c) { return PP_SAT_VALS[ppSaturationIdx(c)]; }
+    static void setPpSaturationIdx(Context c, int v) { putInt(c, K_PP_SAT, Math.max(0, Math.min(PP_SAT_VALS.length - 1, v))); }
+
+    static int ppContrastIdx(Context c) { return Math.max(0, Math.min(PP_CON_VALS.length - 1, prefs(c).getInt(K_PP_CON, 2))); }
+    static int ppContrast(Context c) { return PP_CON_VALS[ppContrastIdx(c)]; }
+    static void setPpContrastIdx(Context c, int v) { putInt(c, K_PP_CON, Math.max(0, Math.min(PP_CON_VALS.length - 1, v))); }
+
+    static int ppBloomIdx(Context c) { return Math.max(0, Math.min(PP_BLOOM_VALS.length - 1, prefs(c).getInt(K_PP_BLOOM, 2))); }
+    static int ppBloomPct(Context c) { return PP_BLOOM_VALS[ppBloomIdx(c)]; }
+    static void setPpBloomIdx(Context c, int v) { putInt(c, K_PP_BLOOM, Math.max(0, Math.min(PP_BLOOM_VALS.length - 1, v))); }
+
+    static int timedHitAssist(Context c) { return Math.max(0, Math.min(TIMED_HIT_ES.length - 1, prefs(c).getInt(K_TIMED_HIT, 0))); }
+    static void setTimedHitAssist(Context c, int v) { putInt(c, K_TIMED_HIT, Math.max(0, Math.min(TIMED_HIT_ES.length - 1, v))); }
+
+    static int stickDeadzoneIdx(Context c) { return Math.max(0, Math.min(STICK_DZ_VALS.length - 1, prefs(c).getInt(K_STICK_DZ, 2))); }
+    static int stickDeadzonePct(Context c) { return STICK_DZ_VALS[stickDeadzoneIdx(c)]; }
+    static void setStickDeadzoneIdx(Context c, int v) { putInt(c, K_STICK_DZ, Math.max(0, Math.min(STICK_DZ_VALS.length - 1, v))); }
+
+    static int stickSensIdx(Context c) { return Math.max(0, Math.min(STICK_SENS_VALS.length - 1, prefs(c).getInt(K_STICK_SENS, 1))); }
+    static int stickSensPct(Context c) { return STICK_SENS_VALS[stickSensIdx(c)]; }
+    static void setStickSensIdx(Context c, int v) { putInt(c, K_STICK_SENS, Math.max(0, Math.min(STICK_SENS_VALS.length - 1, v))); }
+
     static boolean mostrarLogrosOcultos(Context c) { return prefs(c).getBoolean(K_SHOW_HIDDEN_ACH, false); }
     static void setMostrarLogrosOcultos(Context c, boolean v) { putBool(c, K_SHOW_HIDDEN_ACH, v); }
 
@@ -996,6 +1173,9 @@ final class Ajustes {
                 .putInt(K_ASPECT, 0)
                 .putInt(K_FOV_IDX, 3)
                 .putInt(K_BRIGHTNESS, 5)
+                .putInt(K_PP_SAT, 2)
+                .putInt(K_PP_CON, 2)
+                .putInt(K_PP_BLOOM, 2)
                 .putBoolean(K_HIDE_BARS, true)
                 .putBoolean(K_IGNORE_SAFE, true)
                 .putBoolean(K_STRETCH, true)
@@ -1017,6 +1197,9 @@ final class Ajustes {
                 .putInt(K_PAD_LAYOUT, 0)
                 .putInt(K_TURBO_KEY, 0)
                 .putBoolean(K_VIBRACION, true)
+                .putInt(K_TIMED_HIT, 0)
+                .putInt(K_STICK_DZ, 2)
+                .putInt(K_STICK_SENS, 1)
                 .apply();
         sincronizarIni(c);
     }

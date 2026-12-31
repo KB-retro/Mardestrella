@@ -275,4 +275,12 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeSetQuickMenuOpen(JNIEnv*, 
     LOGI("QuickMenu open=%d", isOpen ? 1 : 0);
 }
 
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeApplyDisplayTuning(
+    JNIEnv*, jclass, jint sat, jint contrast, jint bloomPct, jint timedHitAssist, jint stickDeadzonePct) {
+    config::ApplyDisplayTuning(sat, contrast, bloomPct, timedHitAssist, stickDeadzonePct);
+    LOGI("DisplayTuning updated: sat=%d con=%d bloom=%d timedHit=%d dz=%d",
+         sat, contrast, bloomPct, timedHitAssist, stickDeadzonePct);
+}
+
 } // extern "C"

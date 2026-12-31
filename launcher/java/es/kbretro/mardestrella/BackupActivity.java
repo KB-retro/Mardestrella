@@ -22,15 +22,20 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
-/** Copias de seguridad en .zip de las partidas de Sea of Stars (SAF). */
+/** Copias de seguridad en .zip y carpeta fija SAF (Syncthing) de las partidas de Sea of Stars. */
 public class BackupActivity extends Activity {
     private static final int REQ_EXPORT = 5101;
     private static final int REQ_IMPORT = 5102;
+    private static final int REQ_PICK_TREE = 5103;
     private TextView estado;
+    private LinearLayout contBotones;
+    private Estilo.SmoothScrollView scrollBotones;
     private Button[] botones;
     private int filaIndice = 0;
     private Object backCallbackToken = null;
@@ -65,13 +70,41 @@ public class BackupActivity extends Activity {
         estado = Estilo.texto(this, "Mardestrella v" + Ajustes.VERSION, 12.5f, Estilo.TENUE, false);
         estado.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams lpe = new LinearLayout.LayoutParams(-1, -2);
-        lpe.topMargin = Estilo.dp(this, 8);
-        lpe.bottomMargin = Estilo.dp(this, 16);
+        lpe.topMargin = Estilo.dp(this, 6);
+        lpe.bottomMargin = Estilo.dp(this, 10);
         panel.addView(estado, lpe);
 
+        scrollBotones = new Estilo.SmoothScrollView(this);
+        contBotones = new LinearLayout(this);
+        contBotones.setOrientation(LinearLayout.VERTICAL);
+        contBotones.setClipChildren(false);
+        contBotones.setClipToPadding(false);
+        int padH = Estilo.dp(this, 8);
+        contBotones.setPadding(padH, Estilo.dp(this, 4), padH, Estilo.dp(this, 4));
+        scrollBotones.addView(contBotones, new FrameLayout.LayoutParams(-1, -2));
+
+        LinearLayout.LayoutParams lpScroll = new LinearLayout.LayoutParams(-1, 0, 1f);
+        panel.addView(scrollBotones, lpScroll);
+
+        construirBotones();
+
+        int[] sz = Estilo.tamanoPanel(this, true);
+        int maxH = Math.min(sz[1], Math.round(getResources().getDisplayMetrics().heightPixels * 0.88f));
+        raiz.addView(panel, new FrameLayout.LayoutParams(sz[0], maxH, Gravity.CENTER));
+        setContentView(raiz);
+        Estilo.pantallaCompleta(this);
+        enfocarActual();
+    }
+
+    private void construirBotones() {
+        if (contBotones == null) return;
+        contBotones.removeAllViews();
+        List<Button> lista = new ArrayList<>();
+
         Button btnExp = Estilo.boton(this, Idioma.t(this, "Guardar partidas (.zip)"), true);
+        final int idxExp = lista.size();
         btnExp.setOnClickListener(v -> {
-            filaIndice = 0;
+            filaIndice = idxExp;
             enfocarActual();
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -79,40 +112,96 @@ public class BackupActivity extends Activity {
             i.putExtra(Intent.EXTRA_TITLE, "SeaOfStars-Saves-Backup.zip");
             startActivityForResult(i, REQ_EXPORT);
         });
-        Estilo.foco(btnExp, 8, () -> filaIndice = 0);
+        Estilo.foco(btnExp, 8, () -> { filaIndice = idxExp; scrollBotones.centrarSuave(btnExp); });
+        lista.add(btnExp);
 
         Button btnImp = Estilo.boton(this, Idioma.t(this, "Cargar partidas (.zip)"), false);
+        final int idxImp = lista.size();
         btnImp.setOnClickListener(v -> {
-            filaIndice = 1;
+            filaIndice = idxImp;
             enfocarActual();
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/zip");
             startActivityForResult(i, REQ_IMPORT);
         });
-        Estilo.foco(btnImp, 8, () -> filaIndice = 1);
+        Estilo.foco(btnImp, 8, () -> { filaIndice = idxImp; scrollBotones.centrarSuave(btnImp); });
+        lista.add(btnImp);
+
+        String syncUri = Ajustes.syncTreeUri(this);
+        String syncName = Ajustes.syncTreeName(this);
+        String txtTree = syncUri.isEmpty()
+                ? Idioma.t(this, "📁  Carpeta Syncthing / fija")
+                : (Idioma.t(this, "📁  Carpeta:") + " " + (syncName.isEmpty() ? "SAF" : syncName));
+        Button btnTree = Estilo.boton(this, txtTree, false);
+        final int idxTree = lista.size();
+        btnTree.setOnClickListener(v -> {
+            filaIndice = idxTree;
+            enfocarActual();
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            startActivityForResult(i, REQ_PICK_TREE);
+        });
+        Estilo.foco(btnTree, 8, () -> { filaIndice = idxTree; scrollBotones.centrarSuave(btnTree); });
+        lista.add(btnTree);
+
+        if (!syncUri.isEmpty()) {
+            Button btnSyncSave = Estilo.boton(this, Idioma.t(this, "⬆  Guardar en carpeta (.sos)"), false);
+            final int idxSS = lista.size();
+            btnSyncSave.setOnClickListener(v -> {
+                filaIndice = idxSS;
+                enfocarActual();
+                int n = Ajustes.guardarEnCarpetaSync(this);
+                if (n > 0) {
+                    estado.setText(Idioma.t(this, "Partidas guardadas en la carpeta.") + " (" + n + ")");
+                } else if (n == 0) {
+                    estado.setText(Idioma.t(this, "No se encontraron partidas en el almacenamiento de la app."));
+                } else {
+                    estado.setText(Idioma.t(this, "Sin permisos en la carpeta. Vuelve a elegirla."));
+                }
+            });
+            Estilo.foco(btnSyncSave, 8, () -> { filaIndice = idxSS; scrollBotones.centrarSuave(btnSyncSave); });
+            lista.add(btnSyncSave);
+
+            Button btnSyncLoad = Estilo.boton(this, Idioma.t(this, "⬇  Cargar desde carpeta (.sos)"), false);
+            final int idxSL = lista.size();
+            btnSyncLoad.setOnClickListener(v -> {
+                filaIndice = idxSL;
+                enfocarActual();
+                int n = Ajustes.cargarDesdeCarpetaSync(this);
+                if (n > 0) {
+                    estado.setText(Idioma.t(this, "Partidas cargadas desde la carpeta.") + " (" + n + ")");
+                } else if (n == 0) {
+                    estado.setText(Idioma.t(this, "No hay partidas .sos en la carpeta."));
+                } else {
+                    estado.setText(Idioma.t(this, "Sin permisos en la carpeta. Vuelve a elegirla."));
+                }
+            });
+            Estilo.foco(btnSyncLoad, 8, () -> { filaIndice = idxSL; scrollBotones.centrarSuave(btnSyncLoad); });
+            lista.add(btnSyncLoad);
+        }
 
         Button btnVolver = Estilo.boton(this, Idioma.t(this, "Volver"), false);
+        final int idxVol = lista.size();
         btnVolver.setOnClickListener(v -> {
-            filaIndice = 2;
+            filaIndice = idxVol;
             enfocarActual();
             finish();
         });
-        Estilo.foco(btnVolver, 8, () -> filaIndice = 2);
+        Estilo.foco(btnVolver, 8, () -> { filaIndice = idxVol; scrollBotones.centrarSuave(btnVolver); });
+        lista.add(btnVolver);
 
-        botones = new Button[] { btnExp, btnImp, btnVolver };
-
-        LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(-1, -2);
-        lpBtn.setMargins(Estilo.dp(this, 10), Estilo.dp(this, 5), Estilo.dp(this, 10), Estilo.dp(this, 5));
-        panel.addView(btnExp, lpBtn);
-        panel.addView(btnImp, lpBtn);
-        panel.addView(btnVolver, lpBtn);
-
-        int[] sz = Estilo.tamanoPanel(this, true);
-        raiz.addView(panel, new FrameLayout.LayoutParams(sz[0], -2, Gravity.CENTER));
-        setContentView(raiz);
-        Estilo.pantallaCompleta(this);
-        enfocarActual();
+        botones = lista.toArray(new Button[0]);
+        for (Button b : botones) {
+            LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(-1, -2);
+            lpBtn.setMargins(Estilo.dp(this, 6), Estilo.dp(this, 4), Estilo.dp(this, 6), Estilo.dp(this, 4));
+            contBotones.addView(b, lpBtn);
+        }
+        if (filaIndice >= botones.length) filaIndice = botones.length - 1;
+        if (filaIndice < 0) filaIndice = 0;
     }
 
     @Override protected void onResume() {
@@ -132,7 +221,9 @@ public class BackupActivity extends Activity {
         for (int i = 0; i < botones.length; i++) {
             Estilo.marcarEnfocado(botones[i], i == filaIndice);
         }
-        botones[filaIndice].requestFocus();
+        Button sel = botones[filaIndice];
+        sel.requestFocus();
+        if (scrollBotones != null) scrollBotones.centrarSuave(sel);
     }
 
     private void addDirToZip(File root, File cur, ZipOutputStream zos, int[] count) throws Exception {
@@ -156,12 +247,34 @@ public class BackupActivity extends Activity {
         }
     }
 
+    private static String nombreCarpetaLegible(Uri uri) {
+        String seg = uri.getLastPathSegment();
+        if (seg == null || seg.isEmpty()) return "SAF";
+        int colon = seg.lastIndexOf(':');
+        String tail = colon >= 0 ? seg.substring(colon + 1) : seg;
+        int slash = tail.lastIndexOf('/');
+        String name = slash >= 0 ? tail.substring(slash + 1) : tail;
+        return name.isEmpty() ? seg : name;
+    }
+
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         File root = Ajustes.carpetaDatos(this);
-        if (req == REQ_EXPORT) {
+        if (req == REQ_PICK_TREE) {
+            try {
+                final int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                getContentResolver().takePersistableUriPermission(uri, flags);
+                String name = nombreCarpetaLegible(uri);
+                Ajustes.setSyncTree(this, uri.toString(), name);
+                construirBotones();
+                enfocarActual();
+                estado.setText(Idioma.t(this, "Carpeta configurada:") + " " + name);
+            } catch (Throwable t) {
+                estado.setText(Idioma.t(this, "Sin permisos en la carpeta. Vuelve a elegirla."));
+            }
+        } else if (req == REQ_EXPORT) {
             try (OutputStream os = getContentResolver().openOutputStream(uri);
                  ZipOutputStream zos = new ZipOutputStream(os)) {
                 int[] count = { 0 };
