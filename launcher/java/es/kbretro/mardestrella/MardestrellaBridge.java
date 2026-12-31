@@ -56,8 +56,25 @@ public final class MardestrellaBridge {
                     Ajustes.resScale(c)
             );
             applyExtras(c);
+            applyGameOptions(c);
         } catch (Throwable t) {
             Log.e(TAG, "Error en nativeApplyConfig", t);
+        }
+    }
+
+    public static void applyGameOptions(Context c) {
+        if (!cargado) return;
+        try {
+            nativeApplyGameOptions(
+                    Ajustes.volMaster(c),
+                    Ajustes.volMusic(c),
+                    Ajustes.volSfx(c),
+                    Ajustes.volAmbience(c),
+                    Ajustes.brightnessPct(c),
+                    Ajustes.language(c)
+            );
+        } catch (Throwable t) {
+            Log.e(TAG, "Error en nativeApplyGameOptions", t);
         }
     }
 
@@ -91,6 +108,16 @@ public final class MardestrellaBridge {
         if (!cargado) return "";
         try {
             String s = nativeGetGameStats();
+            return s != null ? s : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static String achievements() {
+        if (!cargado) return "";
+        try {
+            String s = nativeGetAchievements();
             return s != null ? s : "";
         } catch (Throwable t) {
             return "";
@@ -147,8 +174,17 @@ public final class MardestrellaBridge {
             boolean infiniteMp,
             boolean infiniteComboUlt
     );
+    private static native void nativeApplyGameOptions(
+            int volMaster,
+            int volMusic,
+            int volSfx,
+            int volAmbience,
+            int brightness,
+            int gameLang
+    );
     private static native String nativeGetStatus();
     private static native String nativeGetGameStats();
+    private static native String nativeGetAchievements();
     private static native void nativeSetQuickLoad(int slot);
     private static native void nativeQuickSave(int slot);
     private static native void nativeQuickLoadInGame(int slot);

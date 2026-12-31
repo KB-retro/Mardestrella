@@ -31,12 +31,14 @@ import java.util.List;
 public class OpcionesActivity extends Activity {
     static final String SECCION = "seccion";
     static final int SEC_JUEGO = 0;
-    static final int SEC_SISTEMA = 1;
-    static final int SEC_IMAGEN = 2;
+    static final int SEC_IMAGEN = 1;
+    static final int SEC_AUDIO = 2;
     static final int SEC_CONTROLES = 3;
-    static final int SEC_CREDITOS = 4;
+    static final int SEC_EXTRAS = 4;
+    static final int SEC_LOGROS = 5;
+    static final int SEC_SISTEMA = 6;
 
-    private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles", "Créditos" };
+    private static final String[] SECCIONES = { "Juego", "Imagen", "Audio", "Controles", "Extras", "Logros", "Sistema" };
     private static final int REQ_PICK_BGM = 4102;
 
     private static final class OpcionItem {
@@ -54,6 +56,7 @@ public class OpcionesActivity extends Activity {
 
     private int seccion = 0;
     private int vistaJuego = 0; // 0=principal, 1=cargar ranuras
+    private int vistaSistema = 0; // 0=principal, 1=créditos
     private int filaIndice = 0;
     private final List<OpcionItem> items = new ArrayList<>();
     private Object backCallbackToken = null;
@@ -210,6 +213,10 @@ public class OpcionesActivity extends Activity {
             vistaJuego = 0;
             filaIndice = 0;
             mostrar();
+        } else if (seccion == SEC_SISTEMA && vistaSistema != 0) {
+            vistaSistema = 0;
+            filaIndice = 0;
+            mostrar();
         } else {
             finish();
         }
@@ -247,43 +254,9 @@ public class OpcionesActivity extends Activity {
         });
     }
 
-    private void pintarTrucosOpciones() {
+    private void pintarLogrosOpciones(DisplayMetrics dm) {
         final Context c = this;
-        fila(Idioma.t(c, "Invencibilidad (Sin daño)"), Idioma.ta(c, "No", "Sí"), new Valor() {
-            public int leer() { return Ajustes.godMode(c) ? 1 : 0; }
-            public void poner(int v) { Ajustes.setGodMode(c, v == 1); }
-        });
-        fila(Idioma.t(c, "Multiplicador de daño"), Idioma.ta(c, Ajustes.DMG_MULT_ES), new Valor() {
-            public int leer() { return Ajustes.damageMult(c); }
-            public void poner(int v) { Ajustes.setDamageMult(c, v); }
-        });
-        fila(Idioma.t(c, "Multiplicador de EXP"), Idioma.ta(c, Ajustes.XP_MULT_ES), new Valor() {
-            public int leer() { return Ajustes.xpMult(c); }
-            public void poner(int v) { Ajustes.setXpMult(c, v); }
-        });
-        fila(Idioma.t(c, "Multiplicador de Oro"), Idioma.ta(c, Ajustes.GOLD_MULT_ES), new Valor() {
-            public int leer() { return Ajustes.goldMult(c); }
-            public void poner(int v) { Ajustes.setGoldMult(c, v); }
-        });
-        fila(Idioma.t(c, "MP infinito"), Idioma.ta(c, "No", "Sí"), new Valor() {
-            public int leer() { return Ajustes.infiniteMp(c) ? 1 : 0; }
-            public void poner(int v) { Ajustes.setInfiniteMp(c, v == 1); }
-        });
-        fila(Idioma.t(c, "Combo y Definitiva infinitos"), Idioma.ta(c, "No", "Sí"), new Valor() {
-            public int leer() { return Ajustes.infiniteComboUlt(c) ? 1 : 0; }
-            public void poner(int v) { Ajustes.setInfiniteComboUlt(c, v == 1); }
-        });
-        botonAccion(Idioma.t(c, "↺  Restablecer trucos y Turbo"), false, () ->
-                confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
-        botonAccion(Idioma.t(c, "↩  Volver"), false, () -> {
-            vistaJuego = 0;
-            filaIndice = 0;
-            mostrar();
-        });
-    }
-
-    private void pintarStatsOpciones(DisplayMetrics dm) {
-        final Context c = this;
+        List<Ajustes.LogroInfo> logros = Ajustes.leerLogros(c, null);
         java.util.Map<String, String> st = Ajustes.leerStatsGuardado(c);
         Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
         String zone = st.getOrDefault("zone", "");
@@ -291,28 +264,106 @@ public class OpcionesActivity extends Activity {
         String time = st.getOrDefault("playTime", "");
         String saves = st.getOrDefault("saves", "0");
         String deaths = st.getOrDefault("deaths", "0");
-        String ach = st.getOrDefault("achievements", "—");
         String autoBak = Ajustes.fechaAutoBackup(c);
 
+        String achSummary;
+        if (!logros.isEmpty()) {
+            int u = 0;
+            for (Ajustes.LogroInfo a : logros) {
+                if (a.unlocked) u++;
+            }
+            int pct = Math.round(u * 100f / logros.size());
+            achSummary = u + "/" + logros.size() + " (" + pct + "%)";
+        } else {
+            achSummary = st.getOrDefault("achievements", "—");
+        }
+
+        filaInfo(Idioma.t(c, "Logros desbloqueados"), achSummary);
         filaInfo(Idioma.t(c, "Zona actual"), zone.isEmpty() ? "—" : zone);
         filaInfo(Idioma.t(c, "Nivel del grupo"), "0".equals(level) ? "—" : ("Nv." + level));
         filaInfo(Idioma.t(c, "Tiempo jugado"), time.isEmpty() ? "—" : time);
         filaInfo(Idioma.t(c, "Guardados / Derrotas"), saves + "  /  " + deaths);
-        filaInfo(Idioma.t(c, "Logros desbloqueados"), ach);
         filaInfo(Idioma.t(c, "Consola detectada"), perfil.nombre);
-        filaInfo(Idioma.t(c, "Resolución / Turbo"),
-                Ajustes.resumenResolucion(c, Math.max(dm.widthPixels, dm.heightPixels), Math.min(dm.widthPixels, dm.heightPixels))
-                        + "  ·  " + Ajustes.TURBO_SHORT[Ajustes.turboMode(c)]);
         filaInfo(Idioma.t(c, "Auto-backup"), autoBak.isEmpty() ? Idioma.t(c, "Sin copia") : autoBak);
 
-        botonAccion(Idioma.t(c, "↩  Volver"), true, () -> {
-            vistaJuego = 0;
-            filaIndice = 0;
-            mostrar();
+        if (logros.isEmpty()) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            card.setBackground(Estilo.fila(this));
+            card.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 14), Estilo.dp(this, 22), Estilo.dp(this, 14));
+            TextView tv = Estilo.texto(this, Idioma.t(c, "Inicia una partida para sincronizar los logros de Sea of Stars."), 12.2f, Estilo.TENUE, false);
+            tv.setGravity(Gravity.CENTER);
+            card.addView(tv, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = Estilo.dp(this, 6);
+            lp.bottomMargin = Estilo.dp(this, 4);
+            filas.addView(card, lp);
+        } else {
+            for (Ajustes.LogroInfo a : logros) {
+                filaLogro(a);
+            }
+        }
+    }
+
+    private void filaLogro(Ajustes.LogroInfo a) {
+        final int idx = items.size();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackground(Estilo.fila(this));
+        row.setPadding(Estilo.dp(this, 20), Estilo.dp(this, 8), Estilo.dp(this, 20), Estilo.dp(this, 8));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        boolean ocultar = a.hidden && !a.unlocked;
+        String titulo = (a.unlocked ? "🏆  " : "🔒  ") + (ocultar ? Idioma.t(this, "Logro oculto") : a.title);
+        TextView tvTitle = Estilo.texto(this, titulo, 12.2f, a.unlocked ? Estilo.AMBAR : Estilo.TEXTO, true);
+        top.addView(tvTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        String badge;
+        if (a.unlocked) {
+            badge = Idioma.t(this, "Completado");
+        } else if (a.target > 1) {
+            badge = a.progress + "/" + a.target;
+        } else {
+            badge = "";
+        }
+        if (!badge.isEmpty()) {
+            TextView tvBadge = Estilo.texto(this, badge, 11.2f, a.unlocked ? Estilo.CIAN : Estilo.TENUE, true);
+            tvBadge.setGravity(Gravity.END);
+            LinearLayout.LayoutParams lpB = new LinearLayout.LayoutParams(-2, -2);
+            lpB.leftMargin = Estilo.dp(this, 8);
+            top.addView(tvBadge, lpB);
+        }
+        row.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+        if (!ocultar && a.desc != null && !a.desc.isEmpty()) {
+            TextView tvDesc = Estilo.texto(this, a.desc, 10.8f, Estilo.TENUE, false);
+            LinearLayout.LayoutParams lpD = new LinearLayout.LayoutParams(-1, -2);
+            lpD.topMargin = Estilo.dp(this, 2);
+            row.addView(tvDesc, lpD);
+        }
+
+        Estilo.foco(row, 8, () -> {
+            filaIndice = idx;
+            desplazar.centrarSuave(row);
         });
+        row.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+        });
+        items.add(new OpcionItem(row, null, null, null));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Estilo.dp(this, 3);
+        lp.bottomMargin = Estilo.dp(this, 3);
+        filas.addView(row, lp);
     }
 
     private void filaInfo(String label, String valor) {
+        final int idx = items.size();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -323,10 +374,80 @@ public class OpcionesActivity extends Activity {
         TextView tv = Estilo.texto(this, valor, 12.2f, Estilo.AMBAR, true);
         tv.setGravity(Gravity.END);
         row.addView(tv, new LinearLayout.LayoutParams(-2, -2));
+        Estilo.foco(row, 8, () -> {
+            filaIndice = idx;
+            desplazar.centrarSuave(row);
+        });
+        row.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+        });
+        items.add(new OpcionItem(row, null, null, null));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Estilo.dp(this, 3);
         lp.bottomMargin = Estilo.dp(this, 3);
         filas.addView(row, lp);
+    }
+
+    private void pintarCreditos(DisplayMetrics dm) {
+        final Context c = this;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 10), Estilo.dp(this, 16), Estilo.dp(this, 10));
+
+        TextView titulo = Estilo.texto(this, "MARDESTRELLA v" + Ajustes.VERSION, 17, Estilo.AMBAR, true);
+        titulo.setShadowLayer(6, 0, 0, Estilo.CARMESI);
+        titulo.setGravity(Gravity.CENTER);
+        box.addView(titulo);
+
+        TextView orig = Estilo.texto(this, "Sea of Stars — Sabotage Studio · Playdigious (Android)", 12.5f, Estilo.TEXTO, false);
+        orig.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lpo = new LinearLayout.LayoutParams(-1, -2);
+        lpo.topMargin = Estilo.dp(this, 4);
+        box.addView(orig, lpo);
+
+        Bitmap logo = Estilo.cargarAsset(this, "logo_cerebrosolido.png");
+        if (logo != null) {
+            int altoPx = Math.min(dm.widthPixels, dm.heightPixels);
+            int logoSide = Math.max(Estilo.dp(this, 96), Math.min(Estilo.dp(this, 150), Math.round(altoPx * 0.28f)));
+            ImageView lv = new ImageView(this);
+            lv.setImageBitmap(logo);
+            lv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams lpl = new LinearLayout.LayoutParams(logoSide, logoSide);
+            lpl.topMargin = Estilo.dp(this, 10);
+            lpl.bottomMargin = Estilo.dp(this, 4);
+            box.addView(lv, lpl);
+        }
+
+        TextView autor = Estilo.texto(this, "@Cerebrosolido", 15.5f, Estilo.AMBAR, true);
+        autor.setShadowLayer(8, 0, 0, Estilo.CARMESI);
+        autor.setGravity(Gravity.CENTER);
+        box.addView(autor);
+
+        TextView gracias = Estilo.texto(this,
+                Idioma.t(c, "Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix)"),
+                12f, Estilo.CIAN, false);
+        gracias.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lpg = new LinearLayout.LayoutParams(-1, -2);
+        lpg.topMargin = Estilo.dp(this, 6);
+        box.addView(gracias, lpg);
+
+        TextView legal = Estilo.texto(this,
+                Idioma.t(c, "Mod fan no oficial (BYO).\nTodos los derechos pertenecen a Sabotage Studio y Playdigious.\nEste repositorio no incluye ningún archivo ni asset con copyright del juego."),
+                11f, Estilo.TENUE, false);
+        legal.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lpleg = new LinearLayout.LayoutParams(-1, -2);
+        lpleg.topMargin = Estilo.dp(this, 8);
+        box.addView(legal, lpleg);
+
+        filas.addView(box, new LinearLayout.LayoutParams(-1, -2));
+
+        botonAccion(Idioma.t(c, "↩  Volver"), true, () -> {
+            vistaSistema = 0;
+            filaIndice = 0;
+            mostrar();
+        });
     }
 
     private void mostrar() {
@@ -359,7 +480,7 @@ public class OpcionesActivity extends Activity {
             t.setBackground(Estilo.pestana(this, activa));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccion = n; vistaJuego = 0; filaIndice = 0; mostrar(); });
+            t.setOnClickListener(v -> { seccion = n; vistaJuego = 0; vistaSistema = 0; filaIndice = 0; mostrar(); });
             t.setFocusable(false);
             pestanas.addView(t, tp);
             if (activa) tabActivaView = t;
@@ -380,10 +501,6 @@ public class OpcionesActivity extends Activity {
             case SEC_JUEGO: {
                 if (vistaJuego == 1) {
                     pintarSelectorCarga();
-                } else if (vistaJuego == 2) {
-                    pintarTrucosOpciones();
-                } else if (vistaJuego == 3) {
-                    pintarStatsOpciones(dm);
                 } else {
                     botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> lanzarJuego(-1));
                     botonAccion(Idioma.t(c, "⚡  Inicio rápido (última partida)"), false, () -> {
@@ -402,79 +519,9 @@ public class OpcionesActivity extends Activity {
                         public int leer() { return Ajustes.turboMode(c); }
                         public void poner(int v) { Ajustes.setTurboMode(c, v); }
                     });
-                    botonAccion(Idioma.t(c, "★  Trucos y ayudas"), false, () -> {
-                        vistaJuego = 2;
-                        filaIndice = 0;
-                        mostrar();
-                    });
-                    botonAccion(Idioma.t(c, "🏆  Estadísticas y logros"), false, () -> {
-                        vistaJuego = 3;
-                        filaIndice = 0;
-                        mostrar();
-                    });
                     botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
                             () -> startActivity(new Intent(this, BackupActivity.class)));
-                    botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
-                            confirmarRestablecer(true, () -> {
-                                Ajustes.restablecerTodo(c);
-                                MusicaLanzador.actualizar(c);
-                            }, "Todos los ajustes restablecidos."));
                 }
-                break;
-            }
-
-            case SEC_SISTEMA: {
-                Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
-                fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
-                    public int leer() { return Ajustes.language(c); }
-                    public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
-                });
-                fila(Idioma.t(c, "Contador de FPS"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); }
-                });
-                fila(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
-                });
-                fila(Idioma.t(c, "Música del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.musicaLanzador(c) ? 1 : 0; }
-                    public void poner(int v) {
-                        Ajustes.setMusicaLanzador(c, v == 1);
-                        MusicaLanzador.actualizar(c);
-                    }
-                });
-                fila(Idioma.t(c, "Pista de música"), Idioma.ta(c, Ajustes.BGM_TRACKS_ES), new Valor() {
-                    public int leer() { return Ajustes.bgmTrack(c); }
-                    public void poner(int v) {
-                        Ajustes.setBsoUri(c, "");
-                        Ajustes.setBgmTrack(c, v);
-                        MusicaLanzador.actualizar(c);
-                    }
-                });
-                botonAccion(Idioma.t(c, "🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)"), false, () -> {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    i.setType("audio/*");
-                    startActivityForResult(i, REQ_PICK_BGM);
-                });
-                if (!Ajustes.bsoUri(c).isEmpty()) {
-                    botonAccion(Idioma.t(c, "✕  Volver a la música del juego"), false, () -> {
-                        Ajustes.setBsoUri(c, "");
-                        MusicaLanzador.actualizar(c);
-                        mostrar();
-                    });
-                }
-                botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
-                    Ajustes.aplicarPerfilDetectado(c);
-                    mostrar();
-                    mostrarAviso(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
-                });
-                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
-                        confirmarRestablecer(false, () -> {
-                            Ajustes.restablecerSistema(c);
-                            MusicaLanzador.actualizar(c);
-                        }, "Ajustes de la sección restablecidos."));
                 break;
             }
 
@@ -488,6 +535,10 @@ public class OpcionesActivity extends Activity {
                 fila(Idioma.t(c, "Zoom de cámara"), Idioma.ta(c, Ajustes.FOV_LABELS_ES), new Valor() {
                     public int leer() { return Ajustes.fovIndex(c); }
                     public void poner(int v) { Ajustes.setFovIndex(c, v); }
+                });
+                fila(Idioma.t(c, "Brillo"), Idioma.ta(c, Ajustes.BRIGHT_ES), new Valor() {
+                    public int leer() { return Ajustes.brightnessIdx(c); }
+                    public void poner(int v) { Ajustes.setBrightnessIdx(c, v); }
                 });
                 fila(Idioma.t(c, "Filtrado de píxel"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
                     public int leer() { return Ajustes.upscalerMode(c); }
@@ -520,8 +571,65 @@ public class OpcionesActivity extends Activity {
                     }
                     public void poner(int v) { Ajustes.setTargetFps(c, Ajustes.FPS_VALS[v]); }
                 });
+                fila(Idioma.t(c, "Contador de FPS"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); }
+                });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
+                break;
+            }
+
+            case SEC_AUDIO: {
+                fila(Idioma.t(c, "Volumen general"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volMasterIdx(c); }
+                    public void poner(int v) { Ajustes.setVolMasterIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Volumen de la música"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volMusicIdx(c); }
+                    public void poner(int v) { Ajustes.setVolMusicIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Volumen de los efectos"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volSfxIdx(c); }
+                    public void poner(int v) { Ajustes.setVolSfxIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Volumen ambiental"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volAmbienceIdx(c); }
+                    public void poner(int v) { Ajustes.setVolAmbienceIdx(c, v); }
+                });
+                fila(Idioma.t(c, "Música del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.musicaLanzador(c) ? 1 : 0; }
+                    public void poner(int v) {
+                        Ajustes.setMusicaLanzador(c, v == 1);
+                        MusicaLanzador.actualizar(c);
+                    }
+                });
+                fila(Idioma.t(c, "Pista de música"), Idioma.ta(c, Ajustes.BGM_TRACKS_ES), new Valor() {
+                    public int leer() { return Ajustes.bgmTrack(c); }
+                    public void poner(int v) {
+                        Ajustes.setBsoUri(c, "");
+                        Ajustes.setBgmTrack(c, v);
+                        MusicaLanzador.actualizar(c);
+                    }
+                });
+                botonAccion(Idioma.t(c, "🎵  Elegir música del lanzador (.mp3 / .ogg / .wav)"), false, () -> {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("audio/*");
+                    startActivityForResult(i, REQ_PICK_BGM);
+                });
+                if (!Ajustes.bsoUri(c).isEmpty()) {
+                    botonAccion(Idioma.t(c, "✕  Volver a la música del juego"), false, () -> {
+                        Ajustes.setBsoUri(c, "");
+                        MusicaLanzador.actualizar(c);
+                        mostrar();
+                    });
+                }
+                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
+                        confirmarRestablecer(false, () -> {
+                            Ajustes.restablecerAudio(c);
+                            MusicaLanzador.actualizar(c);
+                        }, "Ajustes de la sección restablecidos."));
                 break;
             }
 
@@ -560,58 +668,70 @@ public class OpcionesActivity extends Activity {
                 break;
             }
 
-            default: {
-                LinearLayout box = new LinearLayout(this);
-                box.setOrientation(LinearLayout.VERTICAL);
-                box.setGravity(Gravity.CENTER_HORIZONTAL);
-                box.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 10), Estilo.dp(this, 16), Estilo.dp(this, 10));
+            case SEC_EXTRAS: {
+                fila(Idioma.t(c, "Invencibilidad (Sin daño)"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.godMode(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setGodMode(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Multiplicador de daño"), Idioma.ta(c, Ajustes.DMG_MULT_ES), new Valor() {
+                    public int leer() { return Ajustes.damageMult(c); }
+                    public void poner(int v) { Ajustes.setDamageMult(c, v); }
+                });
+                fila(Idioma.t(c, "Multiplicador de EXP"), Idioma.ta(c, Ajustes.XP_MULT_ES), new Valor() {
+                    public int leer() { return Ajustes.xpMult(c); }
+                    public void poner(int v) { Ajustes.setXpMult(c, v); }
+                });
+                fila(Idioma.t(c, "Multiplicador de Oro"), Idioma.ta(c, Ajustes.GOLD_MULT_ES), new Valor() {
+                    public int leer() { return Ajustes.goldMult(c); }
+                    public void poner(int v) { Ajustes.setGoldMult(c, v); }
+                });
+                fila(Idioma.t(c, "MP infinito"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.infiniteMp(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setInfiniteMp(c, v == 1); }
+                });
+                fila(Idioma.t(c, "Combo y Definitiva infinitos"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.infiniteComboUlt(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setInfiniteComboUlt(c, v == 1); }
+                });
+                botonAccion(Idioma.t(c, "↺  Restablecer trucos y Turbo"), false, () ->
+                        confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
+                break;
+            }
 
-                TextView titulo = Estilo.texto(this, "MARDESTRELLA v" + Ajustes.VERSION, 17, Estilo.AMBAR, true);
-                titulo.setShadowLayer(6, 0, 0, Estilo.CARMESI);
-                titulo.setGravity(Gravity.CENTER);
-                box.addView(titulo);
+            case SEC_LOGROS: {
+                pintarLogrosOpciones(dm);
+                break;
+            }
 
-                TextView orig = Estilo.texto(this, "Sea of Stars — Sabotage Studio · Playdigious (Android)", 12.5f, Estilo.TEXTO, false);
-                orig.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams lpo = new LinearLayout.LayoutParams(-1, -2);
-                lpo.topMargin = Estilo.dp(this, 4);
-                box.addView(orig, lpo);
-
-                Bitmap logo = Estilo.cargarAsset(this, "logo_cerebrosolido.png");
-                if (logo != null) {
-                    int altoPx = Math.min(dm.widthPixels, dm.heightPixels);
-                    int logoSide = Math.max(Estilo.dp(this, 96), Math.min(Estilo.dp(this, 150), Math.round(altoPx * 0.28f)));
-                    ImageView lv = new ImageView(this);
-                    lv.setImageBitmap(logo);
-                    lv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    LinearLayout.LayoutParams lpl = new LinearLayout.LayoutParams(logoSide, logoSide);
-                    lpl.topMargin = Estilo.dp(this, 10);
-                    lpl.bottomMargin = Estilo.dp(this, 4);
-                    box.addView(lv, lpl);
+            default: { // SEC_SISTEMA (última pestaña)
+                if (vistaSistema == 1) {
+                    pintarCreditos(dm);
+                } else {
+                    Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
+                    fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
+                        public int leer() { return Ajustes.language(c); }
+                        public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
+                    });
+                    fila(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                        public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
+                        public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
+                    });
+                    botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
+                        Ajustes.aplicarPerfilDetectado(c);
+                        mostrar();
+                        mostrarAviso(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
+                    });
+                    botonAccion(Idioma.t(c, "★  Créditos"), false, () -> {
+                        vistaSistema = 1;
+                        filaIndice = 0;
+                        mostrar();
+                    });
+                    botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
+                            confirmarRestablecer(true, () -> {
+                                Ajustes.restablecerTodo(c);
+                                MusicaLanzador.actualizar(c);
+                            }, "Todos los ajustes restablecidos."));
                 }
-
-                TextView autor = Estilo.texto(this, "@Cerebrosolido", 15.5f, Estilo.AMBAR, true);
-                autor.setShadowLayer(8, 0, 0, Estilo.CARMESI);
-                autor.setGravity(Gravity.CENTER);
-                box.addView(autor);
-
-                TextView gracias = Estilo.texto(this,
-                        Idioma.t(c, "Agradecimientos especiales a TLin-Y (SeaOfStars_ARFix)"),
-                        12f, Estilo.CIAN, false);
-                gracias.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams lpg = new LinearLayout.LayoutParams(-1, -2);
-                lpg.topMargin = Estilo.dp(this, 6);
-                box.addView(gracias, lpg);
-
-                TextView legal = Estilo.texto(this,
-                        Idioma.t(c, "Mod fan no oficial (BYO).\nTodos los derechos pertenecen a Sabotage Studio y Playdigious.\nEste repositorio no incluye ningún archivo ni asset con copyright del juego."),
-                        11f, Estilo.TENUE, false);
-                legal.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams lpleg = new LinearLayout.LayoutParams(-1, -2);
-                lpleg.topMargin = Estilo.dp(this, 8);
-                box.addView(legal, lpleg);
-
-                filas.addView(box, new LinearLayout.LayoutParams(-1, -2));
                 break;
             }
         }
@@ -759,6 +879,7 @@ public class OpcionesActivity extends Activity {
                     ultimoAccionMs = now;
                     seccion = (seccion + (k == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : SECCIONES.length - 1)) % SECCIONES.length;
                     vistaJuego = 0;
+                    vistaSistema = 0;
                     filaIndice = 0;
                     mostrar();
                 }

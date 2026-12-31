@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #define LOG_TAG "Mardestrella"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -130,7 +131,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.11 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.12 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -207,6 +208,8 @@ void (*fnTransformSetLocalScaleInjected)(void* tf, const Vec3* scale) = nullptr;
 void (*fnRectTransformGetRectInjected)(void* rt, Rect* out) = nullptr;
 void (*fnRectTransformGetSizeDeltaInjected)(void* rt, Vec2* out) = nullptr;
 void (*fnRectTransformSetSizeDeltaInjected)(void* rt, const Vec2* size) = nullptr;
+void* (*fnComponentGetGameObject)(void* comp) = nullptr;
+void (*fnGameObjectSetActive)(void* go, uint8_t value) = nullptr;
 
 // Resolved URP methods (no extra hooks needed — invoked on UnityMain)
 void* (*fnGraphicsGetCurrentRP)(const void* method) = nullptr;
@@ -625,7 +628,225 @@ void ReadSlotSummary(void* slot, int& outLevel, int& outXp, double& outPlayTime,
     outSummary = oss.str();
 }
 
+// v1.0.12: Live Achievements reader & cache (AchievementManager, AchievementData, LocalizationManager)
+il2cpp::Class* g_clsLocMgr = nullptr;
+std::atomic<void*> g_achMgr{nullptr};
+std::string g_cachedAchievements;
+int g_achUnlockedCount = 0;
+int g_achTotalCount = 0;
+
+void* (*fnAchMgrGetAll)(void* self, const void* method) = nullptr;
+void* (*fnAchMgrGetState)(void* self, void* achRef, const void* method) = nullptr;
+void* (*fnAchDataGetRef)(void* self, const void* method) = nullptr;
+void* (*fnLocGetText1)(void* self, il2cpp::String* locId, const void* method) = nullptr;
+void (*origAchRestoreSaveData)(void* self, void* saveData, const void* method) = nullptr;
+
+std::size_t g_offAchName = 0;
+bool g_hasAchName = false;
+std::size_t g_offAchDesc = 0;
+bool g_hasAchDesc = false;
+std::size_t g_offAchHidden = 0;
+bool g_hasAchHidden = false;
+std::size_t g_offAchValue = 0;
+bool g_hasAchValue = false;
+std::size_t g_offAchSort = 0;
+bool g_hasAchSort = false;
+std::size_t g_offAchSteamId = 0;
+bool g_hasAchSteamId = false;
+std::size_t g_offAchDisableMobile = 0;
+bool g_hasAchDisableMobile = false;
+
+std::size_t g_offAchStateUnlocked = 0;
+bool g_hasAchStateUnlocked = false;
+std::size_t g_offAchStateProgress = 0;
+bool g_hasAchStateProgress = false;
+
+std::size_t g_offLocIdStr = 0;
+bool g_hasLocIdStr = false;
+
+std::string SanitizePipeField(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '|' || c == '\n' || c == '\r') out.push_back(' ');
+        else out.push_back(c);
+    }
+    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+std::string PrettifyAchievementId(const std::string& raw) {
+    if (raw.empty()) return {};
+    std::string s = raw;
+    if (s.rfind("ACH_", 0) == 0 || s.rfind("ach_", 0) == 0) {
+        s = s.substr(4);
+    }
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '_' || c == '-') {
+            if (!out.empty() && out.back() != ' ') out.push_back(' ');
+            continue;
+        }
+        if (i > 0 && c >= 'A' && c <= 'Z') {
+            char prev = s[i - 1];
+            if (prev >= 'a' && prev <= 'z' && !out.empty() && out.back() != ' ') {
+                out.push_back(' ');
+            }
+        }
+        out.push_back(c);
+    }
+    return SanitizePipeField(out);
+}
+
+std::string ResolveLocText(void* lm, void* achData, std::size_t offLocField) {
+    if (!achData || !g_hasLocIdStr || g_offLocIdStr < 0x10) return {};
+    auto* locStr = FieldAt<il2cpp::String*>(achData, offLocField + (g_offLocIdStr - 0x10));
+    if (!locStr) return {};
+    const std::string rawKey = il2cpp::StringToUtf8(locStr);
+    if (rawKey.empty()) return {};
+    if (IsUnityObjectAlive(lm) && fnLocGetText1) {
+        auto* resolvedObj = static_cast<il2cpp::String*>(fnLocGetText1(lm, locStr, nullptr));
+        if (resolvedObj) {
+            const std::string res = SanitizePipeField(il2cpp::StringToUtf8(resolvedObj));
+            if (!res.empty() && res != rawKey && res.find('[') == std::string::npos) {
+                return res;
+            }
+        }
+    }
+    return {};
+}
+
+void ReadAndCacheAchievements() {
+    void* am = g_achMgr.load(std::memory_order_relaxed);
+    if (!IsUnityObjectAlive(am) && g_clsAchMgr) {
+        am = il2cpp::GetManagerInstance(g_clsAchMgr);
+        if (IsUnityObjectAlive(am)) g_achMgr.store(am, std::memory_order_relaxed);
+    }
+    if (!IsUnityObjectAlive(am) || !fnAchMgrGetAll) return;
+
+    void* listObj = fnAchMgrGetAll(am, nullptr);
+    if (!listObj || !il2cpp::g.object_get_class) return;
+
+    il2cpp::Class* listCls = il2cpp::g.object_get_class(listObj);
+    if (!listCls) return;
+    std::size_t offItems = 0, offSize = 0;
+    if (!il2cpp::FindFieldOffset(listCls, "_items", offItems) ||
+        !il2cpp::FindFieldOffset(listCls, "_size", offSize)) {
+        return;
+    }
+    void* items = FieldAt<void*>(listObj, offItems);
+    const int32_t size = FieldAt<int32_t>(listObj, offSize);
+    if (!items || size <= 0 || size > 256) return;
+
+    uint32_t arrLen = 0;
+    if (il2cpp::g.array_length) {
+        arrLen = il2cpp::g.array_length(items);
+    } else {
+        arrLen = *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(items) + 0x18);
+    }
+    const int32_t count = std::min<int32_t>(size, static_cast<int32_t>(std::min<uint32_t>(arrLen, 256u)));
+    if (count <= 0) return;
+
+    void* lm = g_clsLocMgr ? il2cpp::GetManagerInstance(g_clsLocMgr) : nullptr;
+
+    struct AchRow {
+        uint32_t sortOrder;
+        bool unlocked;
+        uint32_t progress;
+        uint32_t target;
+        bool hidden;
+        std::string title;
+        std::string desc;
+    };
+    std::vector<AchRow> rows;
+    rows.reserve(static_cast<std::size_t>(count));
+    int unlockedCount = 0;
+
+    auto** dataArr = reinterpret_cast<void**>(static_cast<uint8_t*>(items) + 0x20);
+    for (int32_t i = 0; i < count; ++i) {
+        void* data = dataArr[i];
+        if (!data) continue;
+        if (g_hasAchDisableMobile && FieldAt<uint8_t>(data, g_offAchDisableMobile) != 0) continue;
+
+        AchRow row{};
+        row.sortOrder = g_hasAchSort ? FieldAt<uint32_t>(data, g_offAchSort) : static_cast<uint32_t>(i);
+        row.hidden = g_hasAchHidden && (FieldAt<uint8_t>(data, g_offAchHidden) != 0);
+        row.target = g_hasAchValue ? std::max<uint32_t>(1u, FieldAt<uint32_t>(data, g_offAchValue)) : 1u;
+
+        if (fnAchDataGetRef && fnAchMgrGetState) {
+            void* achRef = fnAchDataGetRef(data, nullptr);
+            if (achRef) {
+                void* st = fnAchMgrGetState(am, achRef, nullptr);
+                if (st) {
+                    row.unlocked = g_hasAchStateUnlocked && (FieldAt<uint8_t>(st, g_offAchStateUnlocked) != 0);
+                    row.progress = g_hasAchStateProgress ? FieldAt<uint32_t>(st, g_offAchStateProgress) : 0u;
+                }
+            }
+        }
+        if (row.unlocked) {
+            unlockedCount++;
+            if (row.progress < row.target) row.progress = row.target;
+        }
+
+        if (g_hasAchName) row.title = ResolveLocText(lm, data, g_offAchName);
+        if (row.title.empty() && g_hasAchSteamId) {
+            auto* sid = FieldAt<il2cpp::String*>(data, g_offAchSteamId);
+            if (sid) row.title = PrettifyAchievementId(il2cpp::StringToUtf8(sid));
+        }
+        if (row.title.empty()) {
+            row.title = "Logro " + std::to_string(i + 1);
+        }
+        if (g_hasAchDesc) row.desc = ResolveLocText(lm, data, g_offAchDesc);
+        row.title = SanitizePipeField(row.title);
+        row.desc = SanitizePipeField(row.desc);
+
+        rows.push_back(std::move(row));
+    }
+
+    if (rows.empty()) return;
+    std::sort(rows.begin(), rows.end(), [](const AchRow& a, const AchRow& b) {
+        if (a.unlocked != b.unlocked) return a.unlocked > b.unlocked;
+        return a.sortOrder < b.sortOrder;
+    });
+
+    std::ostringstream oss;
+    for (const auto& r : rows) {
+        oss << (r.unlocked ? 1 : 0) << '|'
+            << r.progress << '|'
+            << r.target << '|'
+            << (r.hidden ? 1 : 0) << '|'
+            << r.title << '|'
+            << r.desc << '\n';
+    }
+    const std::string payload = oss.str();
+    {
+        std::lock_guard<std::mutex> lk(g_stateMutex);
+        g_cachedAchievements = payload;
+        g_achUnlockedCount = unlockedCount;
+        g_achTotalCount = static_cast<int>(rows.size());
+    }
+
+    const std::string achPath = config::AchievementsCachePath();
+    if (!achPath.empty()) {
+        std::ofstream out(achPath, std::ios::trunc);
+        if (out.is_open()) {
+            out << payload;
+        }
+    }
+}
+
+void HookAchRestoreSaveData(void* self, void* saveData, const void* method) {
+    if (self) g_achMgr.store(self, std::memory_order_relaxed);
+    origAchRestoreSaveData(self, saveData, method);
+    ReadAndCacheAchievements();
+}
+
 void RefreshSlotsAndStatsCache() {
+    ReadAndCacheAchievements();
+
     void* sm = g_saveManager.load(std::memory_order_relaxed);
     if (!IsUnityObjectAlive(sm) && g_clsSaveMgr) {
         sm = il2cpp::GetManagerInstance(g_clsSaveMgr);
@@ -672,6 +893,13 @@ void RefreshSlotsAndStatsCache() {
         if (curLv > 0 && curLv < 999) liveLevel = curLv;
     }
 
+    int achUnl = 0, achTot = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_stateMutex);
+        achUnl = g_achUnlockedCount;
+        achTot = g_achTotalCount;
+    }
+
     std::ostringstream st;
     st << "level=" << liveLevel << "\n";
     st << "xp=" << liveXp << "\n";
@@ -679,6 +907,9 @@ void RefreshSlotsAndStatsCache() {
     st << "zone=" << liveZone << "\n";
     st << "saves=" << liveSaves << "\n";
     st << "deaths=" << liveDeaths << "\n";
+    if (achTot > 0) {
+        st << "achievements=" << achUnl << "/" << achTot << "\n";
+    }
     st << "hooks=" << g_hookCount.load(std::memory_order_relaxed) << "\n";
     st << "turbo=" << std::fixed << std::setprecision(1) << config::TurboScale() << "x\n";
 
@@ -691,12 +922,15 @@ void RefreshSlotsAndStatsCache() {
     const std::string path = config::SlotsCachePath();
     if (!path.empty()) {
         std::string content = fileOut.str();
-        if (!content.empty()) {
+        if (!content.empty() || achTot > 0) {
             content += "stats_level=" + std::to_string(liveLevel) + "\n";
             content += "stats_time=" + FormatPlayTime(livePlayTime) + "\n";
             content += "stats_saves=" + std::to_string(liveSaves) + "\n";
             content += "stats_deaths=" + std::to_string(liveDeaths) + "\n";
             content += "stats_zone=" + liveZone + "\n";
+            if (achTot > 0) {
+                content += "stats_ach=" + std::to_string(achUnl) + "/" + std::to_string(achTot) + "\n";
+            }
             std::ofstream out(path, std::ios::trunc);
             if (out.is_open()) {
                 out << content;
@@ -926,8 +1160,139 @@ void TriggerLoadSlot(int req) {
     jni_bridge::ShowGameToast("No se encontraron partidas guardadas.");
 }
 
+// v1.0.12: Hide TitleScreen native Options / More Games / Support buttons
+il2cpp::Class* g_clsGameObject = nullptr;
+il2cpp::Class* g_clsTitleMobile = nullptr;
+std::size_t g_offTitleOptionsBtn = 0;
+bool g_hasTitleOptionsBtn = false;
+std::size_t g_offTitleMoreGamesBtn = 0;
+bool g_hasTitleMoreGamesBtn = false;
+std::size_t g_offTitleSupportBtn = 0;
+bool g_hasTitleSupportBtn = false;
+void (*origTitleMobileRefresh)(void* self, const void* method) = nullptr;
+void (*origTitleMobileShowChoices)(void* self, const void* method) = nullptr;
+
+// v1.0.12: Synced Audio, Brightness, and Language (AudioManager, PostProcessManager, LocalizationManager)
+il2cpp::Class* g_clsAudioMgr = nullptr;
+il2cpp::Class* g_clsPostProcMgr = nullptr;
+int32_t (*fnAudioGetVol)(void* self, int32_t bus, const void* method) = nullptr;
+void (*fnAudioSetVol)(void* self, int32_t bus, int32_t value, const void* method) = nullptr;
+float (*fnPpGetBright)(void* self, const void* method) = nullptr;
+void (*fnPpSetBright)(void* self, float brightness, const void* method) = nullptr;
+int32_t (*fnLocGetLang)(void* self, const void* method) = nullptr;
+void (*fnLocSetLang)(void* self, int32_t lang, const void* method) = nullptr;
+uint32_t g_appliedGameOptsGen = 0;
+int g_detectedAudioMax = 0;
+bool g_hasOrigBrightness = false;
+float g_origBrightness = 0.0f;
+
+void HideUnityObject(void* obj) {
+    if (!IsUnityObjectAlive(obj) || !fnGameObjectSetActive) return;
+    if (g_clsGameObject && il2cpp::IsInstanceOf(obj, g_clsGameObject)) {
+        fnGameObjectSetActive(obj, 0);
+        return;
+    }
+    if (fnComponentGetGameObject) {
+        void* go = fnComponentGetGameObject(obj);
+        if (IsUnityObjectAlive(go)) {
+            fnGameObjectSetActive(go, 0);
+        }
+    }
+}
+
+void HideTitleScreenButtons(void* titleScreen) {
+    if (!IsUnityObjectAlive(titleScreen)) return;
+    if (g_hasTitleOptionsBtn) {
+        HideUnityObject(FieldAt<void*>(titleScreen, g_offTitleOptionsBtn));
+    }
+    if (g_clsTitleMobile && il2cpp::IsInstanceOf(titleScreen, g_clsTitleMobile)) {
+        if (g_hasTitleMoreGamesBtn) {
+            HideUnityObject(FieldAt<void*>(titleScreen, g_offTitleMoreGamesBtn));
+        }
+        if (g_hasTitleSupportBtn) {
+            HideUnityObject(FieldAt<void*>(titleScreen, g_offTitleSupportBtn));
+        }
+    }
+}
+
+void HookTitleMobileRefresh(void* self, const void* method) {
+    origTitleMobileRefresh(self, method);
+    HideTitleScreenButtons(self);
+}
+
+void HookTitleMobileShowChoices(void* self, const void* method) {
+    origTitleMobileShowChoices(self, method);
+    HideTitleScreenButtons(self);
+}
+
+void ApplyGameOptionsIfNeeded() {
+    const uint32_t gen = config::g.gameOptsGen.load(std::memory_order_acquire);
+    if (gen == g_appliedGameOptsGen) return;
+
+    void* am = g_clsAudioMgr ? il2cpp::GetManagerInstance(g_clsAudioMgr) : nullptr;
+    if (!IsUnityObjectAlive(am)) return;
+
+    g_appliedGameOptsGen = gen;
+
+    if (fnAudioSetVol) {
+        if (g_detectedAudioMax <= 0) {
+            int cur = fnAudioGetVol ? fnAudioGetVol(am, 0, nullptr) : 100;
+            g_detectedAudioMax = (cur > 0 && cur <= 20) ? 15 : 100;
+            LOGI("Detected AudioManager volume max=%d (cur=%d)", g_detectedAudioMax, cur);
+        }
+        auto scale = [](int pct) -> int32_t {
+            return static_cast<int32_t>(std::lround(std::clamp(pct, 0, 100) * g_detectedAudioMax / 100.0f));
+        };
+        const int32_t vMaster = scale(config::g.volMaster.load(std::memory_order_relaxed));
+        const int32_t vMusic = scale(config::g.volMusic.load(std::memory_order_relaxed));
+        const int32_t vSfx = scale(config::g.volSfx.load(std::memory_order_relaxed));
+        const int32_t vAmb = scale(config::g.volAmbience.load(std::memory_order_relaxed));
+        // AudioBus: 0=Master, 1=Ambience, 2=Environmental, 3=Music, 4=SFX, 5=UI, 6=Dialog
+        fnAudioSetVol(am, 0, vMaster, nullptr);
+        fnAudioSetVol(am, 1, vAmb, nullptr);
+        fnAudioSetVol(am, 2, vAmb, nullptr);
+        fnAudioSetVol(am, 3, vMusic, nullptr);
+        fnAudioSetVol(am, 4, vSfx, nullptr);
+        fnAudioSetVol(am, 5, vSfx, nullptr);
+        fnAudioSetVol(am, 6, vSfx, nullptr);
+    }
+
+    void* ppm = g_clsPostProcMgr ? il2cpp::GetManagerInstance(g_clsPostProcMgr) : nullptr;
+    if (IsUnityObjectAlive(ppm) && fnPpSetBright) {
+        if (!g_hasOrigBrightness && fnPpGetBright) {
+            g_origBrightness = fnPpGetBright(ppm, nullptr);
+            g_hasOrigBrightness = true;
+            LOGI("Captured original game brightness=%.3f", g_origBrightness);
+        }
+        const int bPct = config::g.brightness.load(std::memory_order_relaxed);
+        float targetB = g_origBrightness;
+        if (bPct != 100) {
+            if (std::fabs(g_origBrightness) < 0.25f) {
+                targetB = g_origBrightness + (bPct - 100) * 0.01f;
+            } else {
+                targetB = g_origBrightness * (bPct / 100.0f);
+            }
+        }
+        fnPpSetBright(ppm, targetB, nullptr);
+    }
+
+    const int langPref = config::g.gameLang.load(std::memory_order_relaxed);
+    if (langPref == 1 || langPref == 2) {
+        void* lm = g_clsLocMgr ? il2cpp::GetManagerInstance(g_clsLocMgr) : nullptr;
+        if (IsUnityObjectAlive(lm) && fnLocGetLang && fnLocSetLang) {
+            // Sabotage.Localization.ELanguage: EN=0, ES=7
+            const int32_t targetLang = (langPref == 1) ? 7 : 0;
+            if (fnLocGetLang(lm, nullptr) != targetLang) {
+                fnLocSetLang(lm, targetLang, nullptr);
+                LOGI("Synced LocalizationManager language=%d", targetLang);
+            }
+        }
+    }
+}
+
 void HookTitleScreenUpdate(void* self, const void* method) {
     origTitleScreenUpdate(self, method);
+    HideTitleScreenButtons(self);
     const int pending = config::g.pendingQuickLoad.load(std::memory_order_acquire);
     if (pending < 0 || !g_saveDataReady.load(std::memory_order_acquire)) return;
     const int frames = g_titleReadyFrames.fetch_add(1, std::memory_order_relaxed);
@@ -991,6 +1356,7 @@ void HookMobileLateUpdate(void* self, const void* method) {
     ApplyFpsIfNeeded();
     ApplyUrpSettingsIfNeeded();
     ApplyTurboIfNeeded();
+    ApplyGameOptionsIfNeeded();
     ProcessCheatActions();
     ProcessSaveLoadRequests();
     if (g_statsFrameCounter.fetch_add(1, std::memory_order_relaxed) >= 150) {
@@ -1233,6 +1599,8 @@ void ResolveUnityIcalls() {
     fnRectTransformGetRectInjected = reinterpret_cast<decltype(fnRectTransformGetRectInjected)>(icall("UnityEngine.RectTransform::get_rect_Injected"));
     fnRectTransformGetSizeDeltaInjected = reinterpret_cast<decltype(fnRectTransformGetSizeDeltaInjected)>(icall("UnityEngine.RectTransform::get_sizeDelta_Injected"));
     fnRectTransformSetSizeDeltaInjected = reinterpret_cast<decltype(fnRectTransformSetSizeDeltaInjected)>(icall("UnityEngine.RectTransform::set_sizeDelta_Injected"));
+    fnComponentGetGameObject = reinterpret_cast<decltype(fnComponentGetGameObject)>(icall("UnityEngine.Component::get_gameObject"));
+    fnGameObjectSetActive = reinterpret_cast<decltype(fnGameObjectSetActive)>(icall("UnityEngine.GameObject::SetActive"));
 }
 
 void InstallRemainingHooksOnMainThread() {
@@ -1362,6 +1730,7 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "OnDestroy", 0), HookTitleSeqOnDestroy, &origTitleSeqOnDestroy, "TitleSequenceManager.OnDestroy");
     }
     if (auto* cls = il2cpp::FindClass("", "TitleScreen")) {
+        g_hasTitleOptionsBtn = il2cpp::FindFieldOffset(cls, "optionsButton", g_offTitleOptionsBtn);
         HookFn(il2cpp::FindMethodPtr(cls, "Update", 0), HookTitleScreenUpdate, &origTitleScreenUpdate, "TitleScreen.Update");
     }
 
@@ -1426,6 +1795,56 @@ void InstallRemainingHooksOnMainThread() {
     }
     if (auto* cls = il2cpp::FindClass("", "LevelReference")) {
         g_hasLevelRefGuid = il2cpp::FindFieldOffset(cls, "levelDefinitionGuid", g_offLevelRefGuid);
+    }
+
+    // 13. v1.0.12: Live Achievements reader (AchievementManager, AchievementData, AchievementState, Localization)
+    if (g_clsAchMgr) {
+        fnAchMgrGetAll = reinterpret_cast<decltype(fnAchMgrGetAll)>(il2cpp::FindMethodPtr(g_clsAchMgr, "GetAllAchievements", 0));
+        fnAchMgrGetState = reinterpret_cast<decltype(fnAchMgrGetState)>(il2cpp::FindMethodPtr(g_clsAchMgr, "GetAchievementStateByAchRef", 1));
+        HookFn(il2cpp::FindMethodPtr(g_clsAchMgr, "RestoreSaveData", 1), HookAchRestoreSaveData, &origAchRestoreSaveData, "AchievementManager.RestoreSaveData");
+    }
+    if (auto* cls = il2cpp::FindClass("", "AchievementData")) {
+        fnAchDataGetRef = reinterpret_cast<decltype(fnAchDataGetRef)>(il2cpp::FindMethodPtr(cls, "get_Reference", 0));
+        g_hasAchName = il2cpp::FindFieldOffset(cls, "achievementName", g_offAchName);
+        g_hasAchDesc = il2cpp::FindFieldOffset(cls, "achievementDescription", g_offAchDesc);
+        g_hasAchHidden = il2cpp::FindFieldOffset(cls, "hidden", g_offAchHidden);
+        g_hasAchValue = il2cpp::FindFieldOffset(cls, "valueToUnlock", g_offAchValue);
+        g_hasAchSort = il2cpp::FindFieldOffset(cls, "sortOrder", g_offAchSort);
+        g_hasAchSteamId = il2cpp::FindFieldOffset(cls, "steamAchievementId", g_offAchSteamId);
+        g_hasAchDisableMobile = il2cpp::FindFieldOffset(cls, "disableOnMobile", g_offAchDisableMobile);
+    }
+    if (auto* cls = il2cpp::FindClass("", "AchievementState")) {
+        g_hasAchStateUnlocked = il2cpp::FindFieldOffset(cls, "unlocked", g_offAchStateUnlocked);
+        g_hasAchStateProgress = il2cpp::FindFieldOffset(cls, "progress", g_offAchStateProgress);
+    }
+    if (auto* cls = il2cpp::FindClass("Sabotage.Localization", "LocalizationId")) {
+        g_hasLocIdStr = il2cpp::FindFieldOffset(cls, "locId", g_offLocIdStr);
+    }
+    g_clsLocMgr = il2cpp::FindClass("Sabotage.Localization", "LocalizationManager");
+    if (g_clsLocMgr) {
+        fnLocGetText1 = reinterpret_cast<decltype(fnLocGetText1)>(il2cpp::FindMethodPtr(g_clsLocMgr, "GetText", 1));
+        fnLocGetLang = reinterpret_cast<decltype(fnLocGetLang)>(il2cpp::FindMethodPtr(g_clsLocMgr, "get_CurrentLanguage", 0));
+        fnLocSetLang = reinterpret_cast<decltype(fnLocSetLang)>(il2cpp::FindMethodPtr(g_clsLocMgr, "SetCurrentLanguage", 1));
+    }
+
+    // 14. v1.0.12: Hide TitleScreenMobile extra buttons + synced AudioManager / PostProcessManager options
+    g_clsGameObject = il2cpp::FindClass("UnityEngine", "GameObject");
+    g_clsTitleMobile = il2cpp::FindClass("", "TitleScreenMobile");
+    if (g_clsTitleMobile) {
+        g_hasTitleMoreGamesBtn = il2cpp::FindFieldOffset(g_clsTitleMobile, "moreGamesButton", g_offTitleMoreGamesBtn);
+        g_hasTitleSupportBtn = il2cpp::FindFieldOffset(g_clsTitleMobile, "supportButton", g_offTitleSupportBtn);
+        HookFn(il2cpp::FindMethodPtr(g_clsTitleMobile, "RefreshButtons", 0), HookTitleMobileRefresh, &origTitleMobileRefresh, "TitleScreenMobile.RefreshButtons");
+        HookFn(il2cpp::FindMethodPtr(g_clsTitleMobile, "ShowChoices", 0), HookTitleMobileShowChoices, &origTitleMobileShowChoices, "TitleScreenMobile.ShowChoices");
+    }
+    g_clsAudioMgr = il2cpp::FindClass("", "AudioManager");
+    if (g_clsAudioMgr) {
+        fnAudioGetVol = reinterpret_cast<decltype(fnAudioGetVol)>(il2cpp::FindMethodPtr(g_clsAudioMgr, "GetCurrentVolume", 1));
+        fnAudioSetVol = reinterpret_cast<decltype(fnAudioSetVol)>(il2cpp::FindMethodPtr(g_clsAudioMgr, "SetCurrentVolume", 2));
+    }
+    g_clsPostProcMgr = il2cpp::FindClass("", "PostProcessManager");
+    if (g_clsPostProcMgr) {
+        fnPpGetBright = reinterpret_cast<decltype(fnPpGetBright)>(il2cpp::FindMethodPtr(g_clsPostProcMgr, "GetGameBrightness", 0));
+        fnPpSetBright = reinterpret_cast<decltype(fnPpSetBright)>(il2cpp::FindMethodPtr(g_clsPostProcMgr, "SetGameBrightness", 1));
     }
 
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());
@@ -1589,6 +2008,11 @@ std::string Status() {
 std::string GameStats() {
     std::lock_guard<std::mutex> lk(g_stateMutex);
     return g_cachedStats;
+}
+
+std::string Achievements() {
+    std::lock_guard<std::mutex> lk(g_stateMutex);
+    return g_cachedAchievements;
 }
 
 } // namespace hooks

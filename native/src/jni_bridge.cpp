@@ -12,6 +12,7 @@ void InstallCrashHandler(const std::string& logPath, const std::string& tracePat
 void Start();
 std::string Status();
 std::string GameStats();
+std::string Achievements();
 }
 
 namespace {
@@ -238,6 +239,26 @@ JNIEXPORT jstring JNICALL
 Java_es_kbretro_mardestrella_MardestrellaBridge_nativeGetGameStats(JNIEnv* env, jclass) {
     const std::string stats = hooks::GameStats();
     return env->NewStringUTF(stats.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeGetAchievements(JNIEnv* env, jclass) {
+    const std::string ach = hooks::Achievements();
+    return env->NewStringUTF(ach.c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeApplyGameOptions(
+    JNIEnv*, jclass,
+    jint volMaster,
+    jint volMusic,
+    jint volSfx,
+    jint volAmbience,
+    jint brightness,
+    jint gameLang) {
+    config::ApplyGameOptions(volMaster, volMusic, volSfx, volAmbience, brightness, gameLang);
+    LOGI("GameOptions updated live: master=%d music=%d sfx=%d amb=%d bright=%d lang=%d",
+         volMaster, volMusic, volSfx, volAmbience, brightness, gameLang);
 }
 
 } // extern "C"

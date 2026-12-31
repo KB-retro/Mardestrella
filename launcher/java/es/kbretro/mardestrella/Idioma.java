@@ -221,6 +221,20 @@ final class Idioma {
         EN.put("Logros desbloqueados", "Achievements unlocked");
         EN.put("Consola detectada", "Detected device");
         EN.put("Resolución / Turbo", "Resolution / Turbo");
+
+        // v1.0.12: Logros + Audio/Brillo/Idioma sincronizados
+        EN.put("Logros", "Achievements");
+        EN.put("Logro oculto", "Hidden achievement");
+        EN.put("Completado", "Unlocked");
+        EN.put("Inicia una partida para sincronizar los logros de Sea of Stars.", "Launch a game to sync Sea of Stars achievements.");
+        EN.put("Audio", "Audio");
+        EN.put("Brillo", "Brightness");
+        EN.put("100% (Normal)", "100% (Normal)");
+        EN.put("Volumen general", "Master volume");
+        EN.put("Volumen de la música", "Music volume");
+        EN.put("Volumen de los efectos", "SFX volume");
+        EN.put("Volumen ambiental", "Ambience volume");
+        EN.put("★  Créditos", "★  Credits");
     }
 
     private Idioma() {}

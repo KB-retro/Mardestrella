@@ -60,7 +60,7 @@ import java.util.Locale;
 
 /** App parcheadora BYO de Mardestrella (parchea Sea of Stars directamente en Android, sin PC). */
 public class PatcherActivity extends Activity {
-    private static final String VERSION = "1.0.11";
+    private static final String VERSION = "1.0.12";
     private static final String TARGET_PKG = "com.playdigious.seaofstars";
     private static final String PAYLOAD_DIR = "payload/";
     private static final int REQ_PICK_APK = 7001;
@@ -73,6 +73,7 @@ public class PatcherActivity extends Activity {
     private static final int MUTED = Color.rgb(174, 188, 212);
 
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private ScrollView scrollView;
     private TextView txtEstado, txtDetalle, txtEspacio;
     private ProgressBar progressBar;
     private Button btnInstalled, btnPick, btnInstall, btnExport, btnClean;
@@ -185,8 +186,8 @@ public class PatcherActivity extends Activity {
             g.setStroke(dp(2), GOLD);
             panel.setBackground(g);
         }
-        int padH = dp(es11 ? 26 : 30);
-        int padV = dp(es11 ? 24 : 28);
+        int padH = dp(es11 ? 22 : 26);
+        int padV = dp(es11 ? 18 : 20);
         panel.setPadding(padH, padV, padH, padV);
 
         // Header vertical totalmente centrado dentro del área segura del marco
@@ -199,57 +200,57 @@ public class PatcherActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(ic);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            int icSz = dp(es11 ? 36 : 42);
+            int icSz = dp(es11 ? 24 : (cuad ? 28 : 32));
             LinearLayout.LayoutParams lip = new LinearLayout.LayoutParams(icSz, icSz);
             lip.gravity = Gravity.CENTER_HORIZONTAL;
-            lip.bottomMargin = dp(4);
+            lip.bottomMargin = dp(2);
             header.addView(iv, lip);
         }
 
-        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v" + VERSION, es11 ? 15.5f : 17.5f, GOLD, true);
+        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v" + VERSION, es11 ? 14f : (cuad ? 15.5f : 16.5f), GOLD, true);
         h1.setShadowLayer(6, 0, 1, Color.BLACK);
         header.addView(h1, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView sub = makeCenteredText("Sea of Stars · 4:3 / 1:1 Real + Lanzador + Menú Rápido (BYO)", es11 ? 10.5f : 11.5f, CYAN, false);
+        TextView sub = makeCenteredText("Sea of Stars · 4:3 / 1:1 Real + Lanzador + Menú Rápido (BYO)", es11 ? 9.8f : 10.5f, CYAN, false);
         LinearLayout.LayoutParams lpsub = new LinearLayout.LayoutParams(-1, -2);
-        lpsub.topMargin = dp(3);
+        lpsub.topMargin = dp(2);
         header.addView(sub, lpsub);
         panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        scroll.setFillViewport(true);
-        scroll.setFocusable(false);
-        scroll.setClipChildren(true);
-        scroll.setClipToPadding(true);
+        scrollView = new ScrollView(this);
+        scrollView.setVerticalScrollBarEnabled(false);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scrollView.setFillViewport(false);
+        scrollView.setFocusable(false);
+        scrollView.setClipChildren(true);
+        scrollView.setClipToPadding(true);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setGravity(Gravity.CENTER);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
         body.setClipChildren(false);
         body.setClipToPadding(false);
-        body.setPadding(dp(14), dp(8), dp(14), dp(8));
-        scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        body.setPadding(dp(12), dp(4), dp(12), dp(6));
+        scrollView.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         LinearLayout.LayoutParams lpscroll = new LinearLayout.LayoutParams(-1, 0, 1f);
-        lpscroll.topMargin = dp(6);
-        lpscroll.bottomMargin = dp(6);
-        panel.addView(scroll, lpscroll);
+        lpscroll.topMargin = dp(4);
+        lpscroll.bottomMargin = dp(4);
+        panel.addView(scrollView, lpscroll);
 
-        txtEstado = makeCenteredText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", es11 ? 12f : 13f, TEXT, true);
+        txtEstado = makeCenteredText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", es11 ? 11.2f : 12f, TEXT, true);
         body.addView(txtEstado, new LinearLayout.LayoutParams(-1, -2));
 
-        txtDetalle = makeCenteredText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", es11 ? 10.2f : 11f, MUTED, false);
+        txtDetalle = makeCenteredText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", es11 ? 9.6f : 10.2f, MUTED, false);
         LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, -2);
-        lpd.topMargin = dp(4);
-        lpd.bottomMargin = dp(8);
+        lpd.topMargin = dp(2);
+        lpd.bottomMargin = dp(5);
         body.addView(txtDetalle, lpd);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setProgress(0);
         progressBar.setVisibility(View.GONE);
-        LinearLayout.LayoutParams lpp = new LinearLayout.LayoutParams(-1, dp(10));
-        lpp.bottomMargin = dp(10);
+        LinearLayout.LayoutParams lpp = new LinearLayout.LayoutParams(-1, dp(8));
+        lpp.bottomMargin = dp(6);
         body.addView(progressBar, lpp);
 
         btnInstalled = makeButton("⚡ Parchear Sea of Stars instalado", true);
@@ -281,8 +282,8 @@ public class PatcherActivity extends Activity {
 
         allButtons = new Button[] { btnInstalled, btnPick, btnInstall, btnExport, btnClean };
 
-        txtEspacio = makeCenteredText("", es11 ? 10f : 11f, TEXT, false);
-        txtEspacio.setPadding(dp(24), dp(8), dp(24), dp(8));
+        txtEspacio = makeCenteredText("", es11 ? 9.8f : 10.5f, TEXT, false);
+        txtEspacio.setPadding(dp(20), dp(6), dp(20), dp(6));
         txtEspacio.setShadowLayer(3, 0, 1, Color.BLACK);
         Bitmap bmpBar = assetBmp("marco_barra_43.png");
         if (bmpBar != null) {
@@ -300,13 +301,13 @@ public class PatcherActivity extends Activity {
         int pw, ph;
         if (es11) {
             pw = Math.round(dm.widthPixels * 0.94f);
-            ph = Math.round(dm.heightPixels * 0.92f);
+            ph = Math.round(dm.heightPixels * 0.93f);
         } else if (cuad) {
-            pw = Math.min(dp(540), Math.round(dm.widthPixels * 0.92f));
-            ph = Math.min(dp(470), Math.round(dm.heightPixels * 0.90f));
+            pw = Math.min(dp(580), Math.round(dm.widthPixels * 0.93f));
+            ph = Math.round(dm.heightPixels * 0.92f);
         } else {
-            pw = Math.min(dp(740), Math.round(dm.widthPixels * 0.86f));
-            ph = Math.min(dp(460), Math.round(dm.heightPixels * 0.90f));
+            pw = Math.min(dp(740), Math.round(dm.widthPixels * 0.88f));
+            ph = Math.min(dp(500), Math.round(dm.heightPixels * 0.92f));
         }
         raiz.addView(panel, new FrameLayout.LayoutParams(pw, ph, Gravity.CENTER));
         setContentView(raiz);
@@ -326,8 +327,8 @@ public class PatcherActivity extends Activity {
 
     private void addBtn(LinearLayout parent, Button b) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(4);
+        lp.topMargin = dp(2.5f);
+        lp.bottomMargin = dp(2.5f);
         parent.addView(b, lp);
     }
 
@@ -357,16 +358,17 @@ public class PatcherActivity extends Activity {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, esUnoAUno() ? 12.2f : 13f);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, esUnoAUno() ? 11.5f : (cuad ? 12f : 12.5f));
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         b.setTextColor(accent ? GOLD : TEXT);
         b.setShadowLayer(4, 0, 1, Color.argb(210, 0, 0, 0));
         b.setGravity(Gravity.CENTER);
         b.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         b.setIncludeFontPadding(false);
-        b.setMinHeight(dp(42));
-        b.setMinimumHeight(dp(42));
-        b.setPadding(dp(24), dp(10), dp(24), dp(10));
+        int bh = dp(esUnoAUno() ? 34 : (cuad ? 36 : 38));
+        b.setMinHeight(bh);
+        b.setMinimumHeight(bh);
+        b.setPadding(dp(20), dp(7), dp(20), dp(7));
 
         Bitmap bm = assetBmp(cuad ? "marco_fila_43.png" : "marco_fila_169.png");
         if (bm != null) {
@@ -412,6 +414,12 @@ public class PatcherActivity extends Activity {
         Button sel = vis.get(focusedIdx);
         marcarBotonEnfocado(sel, true);
         sel.requestFocus();
+        if (scrollView != null) {
+            scrollView.post(() -> {
+                int y = sel.getTop() - (scrollView.getHeight() - sel.getHeight()) / 2;
+                scrollView.smoothScrollTo(0, Math.max(0, y));
+            });
+        }
     }
 
     private void moverFoco(int delta) {
@@ -581,7 +589,11 @@ public class PatcherActivity extends Activity {
                 });
             } finally {
                 trabajando = false;
-                ui.post(this::refrescarBotones);
+                ui.post(() -> {
+                    progressBar.setVisibility(View.GONE);
+                    if (scrollView != null) scrollView.scrollTo(0, 0);
+                    refrescarBotones();
+                });
             }
         }, "MardestrellaPatcher").start();
     }
@@ -672,7 +684,11 @@ public class PatcherActivity extends Activity {
                     updateUi("Error al exportar: " + t.getMessage(), 0);
                 } finally {
                     trabajando = false;
-                    ui.post(this::refrescarBotones);
+                    ui.post(() -> {
+                        progressBar.setVisibility(View.GONE);
+                        if (scrollView != null) scrollView.scrollTo(0, 0);
+                        refrescarBotones();
+                    });
                 }
             }).start();
         }

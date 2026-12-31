@@ -40,6 +40,14 @@ struct ModConfig {
     std::atomic<bool> infiniteComboUlt{false};
     std::atomic<bool> pendingHealParty{false};
     std::atomic<int> pendingDifficulty{-1};      // -1=none, 0=Easy/Story, 1=Normal, 2=Hard, 3=DisableAllRelics
+    // v1.0.12: native game options synced with Launcher & Quick Menu
+    std::atomic<int> volMaster{100};             // 0..100
+    std::atomic<int> volMusic{100};              // 0..100
+    std::atomic<int> volSfx{100};                // 0..100
+    std::atomic<int> volAmbience{100};           // 0..100
+    std::atomic<int> brightness{100};            // 50..150 (100 = default)
+    std::atomic<int> gameLang{0};                // 0=Auto/Keep, 1=ES(7), 2=EN(0)
+    std::atomic<uint32_t> gameOptsGen{1};
     std::atomic<uint32_t> generation{1};
 };
 
@@ -84,6 +92,13 @@ inline std::string SlotsCachePath() {
     return g_iniPath.substr(0, slash + 1) + "mardestrella_slots.txt";
 }
 
+inline std::string AchievementsCachePath() {
+    if (g_iniPath.empty()) return {};
+    const auto slash = g_iniPath.find_last_of('/');
+    if (slash == std::string::npos) return "mardestrella_achievements.txt";
+    return g_iniPath.substr(0, slash + 1) + "mardestrella_achievements.txt";
+}
+
 inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
                         bool ignoreSafeArea, bool pixelStretch, int targetFps, int touchMode,
                         int visualFilter, bool crtEnabled, bool ditherEnabled,
@@ -114,6 +129,17 @@ inline void ApplyExtras(int turboMode, int damageMult, int xpMult, int goldMult,
     g.godMode.store(godMode, std::memory_order_relaxed);
     g.infiniteMp.store(infiniteMp, std::memory_order_relaxed);
     g.infiniteComboUlt.store(infiniteComboUlt, std::memory_order_relaxed);
+}
+
+inline void ApplyGameOptions(int volMaster, int volMusic, int volSfx,
+                             int volAmbience, int brightness, int gameLang) {
+    g.volMaster.store(std::clamp(volMaster, 0, 100), std::memory_order_relaxed);
+    g.volMusic.store(std::clamp(volMusic, 0, 100), std::memory_order_relaxed);
+    g.volSfx.store(std::clamp(volSfx, 0, 100), std::memory_order_relaxed);
+    g.volAmbience.store(std::clamp(volAmbience, 0, 100), std::memory_order_relaxed);
+    g.brightness.store(std::clamp(brightness, 50, 150), std::memory_order_relaxed);
+    g.gameLang.store(std::clamp(gameLang, 0, 2), std::memory_order_relaxed);
+    g.gameOptsGen.fetch_add(1, std::memory_order_release);
 }
 
 inline std::string Trim(std::string s) {
@@ -150,6 +176,13 @@ inline void LoadIni(const std::string& path) {
     bool infiniteMp = g.infiniteMp.load();
     bool infiniteComboUlt = g.infiniteComboUlt.load();
 
+    int volMaster = g.volMaster.load();
+    int volMusic = g.volMusic.load();
+    int volSfx = g.volSfx.load();
+    int volAmbience = g.volAmbience.load();
+    int brightness = g.brightness.load();
+    int gameLang = g.gameLang.load();
+
     std::string line;
     while (std::getline(in, line)) {
         line = Trim(line);
@@ -180,6 +213,12 @@ inline void LoadIni(const std::string& path) {
         else if (k == "godMode") godMode = bv;
         else if (k == "infiniteMp") infiniteMp = bv;
         else if (k == "infiniteComboUlt") infiniteComboUlt = bv;
+        else if (k == "volMaster") volMaster = iv;
+        else if (k == "volMusic") volMusic = iv;
+        else if (k == "volSfx") volSfx = iv;
+        else if (k == "volAmbience") volAmbience = iv;
+        else if (k == "brightness") brightness = iv;
+        else if (k == "gameLang") gameLang = iv;
         else if (k == "quickLoadSlot" && iv >= 0) {
             g.pendingQuickLoad.store(std::clamp(iv, 0, 9), std::memory_order_release);
         }
@@ -187,6 +226,7 @@ inline void LoadIni(const std::string& path) {
     ApplyValues(aspectMode, fovX100, hideBars, ignoreSafe, stretch, fps, touch,
                 visualFilter, crtEnabled, ditherEnabled, upscalerMode, sharpness, resScaleIdx);
     ApplyExtras(turboMode, damageMult, xpMult, goldMult, godMode, infiniteMp, infiniteComboUlt);
+    ApplyGameOptions(volMaster, volMusic, volSfx, volAmbience, brightness, gameLang);
 }
 
 } // namespace config

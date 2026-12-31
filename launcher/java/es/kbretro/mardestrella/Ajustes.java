@@ -30,7 +30,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.11";
+    static final String VERSION = "1.0.12";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -64,6 +64,13 @@ final class Ajustes {
     private static final String K_GOLD_MULT       = "cheat_gold_mult";    // 0=1x, 1=2x, 2=4x
     private static final String K_INF_MP          = "cheat_inf_mp";
     private static final String K_INF_COMBO       = "cheat_inf_combo";
+
+    // v1.0.12: Ajustes nativos del juego sincronizados (Audio + Brillo)
+    private static final String K_VOL_MASTER      = "vol_master";         // 0..10 (x10%)
+    private static final String K_VOL_MUSIC       = "vol_music";          // 0..10 (x10%)
+    private static final String K_VOL_SFX         = "vol_sfx";            // 0..10 (x10%)
+    private static final String K_VOL_AMBIENCE    = "vol_ambience";       // 0..10 (x10%)
+    private static final String K_BRIGHTNESS      = "game_brightness";    // 0..10 (50%..150%)
 
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
     private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..6
@@ -99,6 +106,10 @@ final class Ajustes {
     static final String[] DMG_MULT_ES = { "1x (Normal)", "2x", "4x", "9999 (Un golpe)" };
     static final String[] XP_MULT_ES = { "1x (Normal)", "2x", "4x" };
     static final String[] GOLD_MULT_ES = { "1x (Normal)", "2x", "4x" };
+    static final String[] VOL_ES = { "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" };
+    static final String[] BRIGHT_ES = {
+            "50%", "60%", "70%", "80%", "90%", "100% (Normal)", "110%", "120%", "130%", "140%", "150%"
+    };
 
     static final String[] FILTROS_ES = {
             "Original",
@@ -166,6 +177,10 @@ final class Ajustes {
 
     static File archivoSlotsCache(Context c) {
         return new File(carpetaDatos(c), "mardestrella_slots.txt");
+    }
+
+    static File archivoLogrosCache(Context c) {
+        return new File(carpetaDatos(c), "mardestrella_achievements.txt");
     }
 
     static File archivoAutoBackup(Context c) {
@@ -258,8 +273,9 @@ final class Ajustes {
                     .putInt(K_QUICK_LOAD, -1);
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
                     || "1.0.7".equals(prev) || "1.0.8".equals(prev)
-                    || "1.0.9".equals(prev) || "1.0.10".equals(prev);
-            if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)) {
+                    || "1.0.9".equals(prev) || "1.0.10".equals(prev)
+                    || "1.0.11".equals(prev);
+            if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev) && !"1.0.11".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
@@ -307,6 +323,12 @@ final class Ajustes {
             sb.append("godMode=").append(godMode(c) ? 1 : 0).append('\n');
             sb.append("infiniteMp=").append(infiniteMp(c) ? 1 : 0).append('\n');
             sb.append("infiniteComboUlt=").append(infiniteComboUlt(c) ? 1 : 0).append('\n');
+            sb.append("volMaster=").append(volMaster(c)).append('\n');
+            sb.append("volMusic=").append(volMusic(c)).append('\n');
+            sb.append("volSfx=").append(volSfx(c)).append('\n');
+            sb.append("volAmbience=").append(volAmbience(c)).append('\n');
+            sb.append("brightness=").append(brightnessPct(c)).append('\n');
+            sb.append("gameLang=").append(language(c)).append('\n');
             int ql = pendingQuickLoad(c);
             if (ql >= 0) {
                 sb.append("quickLoadSlot=").append(ql).append('\n');
@@ -576,6 +598,7 @@ final class Ajustes {
         if (cache.containsKey("stats_saves")) out.put("saves", cache.get("stats_saves"));
         if (cache.containsKey("stats_deaths")) out.put("deaths", cache.get("stats_deaths"));
         if (cache.containsKey("stats_zone")) out.put("zone", cache.get("stats_zone"));
+        if (cache.containsKey("stats_ach")) out.put("achievements", cache.get("stats_ach"));
 
         File sos = buscarArchivoRanura(c, 0);
         if (sos != null) {
@@ -602,13 +625,93 @@ final class Ajustes {
                     Matcher md = PAT_DEATHS.matcher(text);
                     if (md.find()) out.put("deaths", md.group(1));
                 }
-                Matcher ma = PAT_UNLOCKED.matcher(text);
-                int ach = 0;
-                while (ma.find()) ach++;
-                if (ach > 0) out.put("achievements", String.valueOf(ach));
+                if (!out.containsKey("achievements") || out.get("achievements").isEmpty()) {
+                    Matcher ma = PAT_UNLOCKED.matcher(text);
+                    int ach = 0;
+                    while (ma.find()) ach++;
+                    if (ach > 0) out.put("achievements", String.valueOf(ach));
+                }
             }
         }
         return out;
+    }
+
+    static final class LogroInfo {
+        final boolean unlocked;
+        final int progress;
+        final int target;
+        final boolean hidden;
+        final String title;
+        final String desc;
+        LogroInfo(boolean unlocked, int progress, int target, boolean hidden, String title, String desc) {
+            this.unlocked = unlocked;
+            this.progress = progress;
+            this.target = target;
+            this.hidden = hidden;
+            this.title = title;
+            this.desc = desc;
+        }
+    }
+
+    private static int parseIntSafe(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static String leerArchivoGrande(File f) {
+        if (f == null || !f.isFile() || f.length() <= 0) return null;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            int max = (int) Math.min(f.length(), 65536L);
+            byte[] buf = new byte[max];
+            int n = 0;
+            while (n < max) {
+                int r = fis.read(buf, n, max - n);
+                if (r <= 0) break;
+                n += r;
+            }
+            String s = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+            return s.isEmpty() ? null : s;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static List<LogroInfo> leerLogros(Context c, String liveOverride) {
+        List<LogroInfo> list = new ArrayList<>();
+        String raw = (liveOverride != null && !liveOverride.trim().isEmpty())
+                ? liveOverride.trim()
+                : leerArchivoGrande(archivoLogrosCache(c));
+        if (raw == null || raw.isEmpty()) return list;
+        for (String line : raw.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            String[] parts = t.split("\\|", 6);
+            if (parts.length < 5) continue;
+            boolean unlocked = "1".equals(parts[0].trim());
+            int progress = parseIntSafe(parts[1]);
+            int target = Math.max(1, parseIntSafe(parts[2]));
+            boolean hidden = "1".equals(parts[3].trim());
+            String title = parts[4].trim();
+            String desc = parts.length >= 6 ? parts[5].trim() : "";
+            list.add(new LogroInfo(unlocked, progress, target, hidden, title, desc));
+        }
+        return list;
+    }
+
+    static String resumenLogrosCorto(Context c) {
+        List<LogroInfo> list = leerLogros(c, null);
+        if (!list.isEmpty()) {
+            int u = 0;
+            for (LogroInfo a : list) {
+                if (a.unlocked) u++;
+            }
+            return u + "/" + list.size();
+        }
+        String cached = leerCacheRanuras(c).get("stats_ach");
+        return (cached != null && !cached.isEmpty()) ? cached : "";
     }
 
     static String descripcionRanura(Context c, int slot1Based) {
@@ -809,14 +912,44 @@ final class Ajustes {
     static int resScale(Context c) { return 2; }
     static void setResScale(Context c, int v) { putInt(c, K_RES_SCALE, 2); }
 
+    // v1.0.12: Volúmenes nativos (0..10 -> 0..100%) y Brillo (0..10 -> 50..150%)
+    static int volMasterIdx(Context c) { return Math.max(0, Math.min(10, prefs(c).getInt(K_VOL_MASTER, 10))); }
+    static int volMaster(Context c) { return volMasterIdx(c) * 10; }
+    static void setVolMasterIdx(Context c, int v) { putInt(c, K_VOL_MASTER, Math.max(0, Math.min(10, v))); }
+
+    static int volMusicIdx(Context c) { return Math.max(0, Math.min(10, prefs(c).getInt(K_VOL_MUSIC, 10))); }
+    static int volMusic(Context c) { return volMusicIdx(c) * 10; }
+    static void setVolMusicIdx(Context c, int v) { putInt(c, K_VOL_MUSIC, Math.max(0, Math.min(10, v))); }
+
+    static int volSfxIdx(Context c) { return Math.max(0, Math.min(10, prefs(c).getInt(K_VOL_SFX, 10))); }
+    static int volSfx(Context c) { return volSfxIdx(c) * 10; }
+    static void setVolSfxIdx(Context c, int v) { putInt(c, K_VOL_SFX, Math.max(0, Math.min(10, v))); }
+
+    static int volAmbienceIdx(Context c) { return Math.max(0, Math.min(10, prefs(c).getInt(K_VOL_AMBIENCE, 10))); }
+    static int volAmbience(Context c) { return volAmbienceIdx(c) * 10; }
+    static void setVolAmbienceIdx(Context c, int v) { putInt(c, K_VOL_AMBIENCE, Math.max(0, Math.min(10, v))); }
+
+    static int brightnessIdx(Context c) { return Math.max(0, Math.min(10, prefs(c).getInt(K_BRIGHTNESS, 5))); }
+    static int brightnessPct(Context c) { return 50 + brightnessIdx(c) * 10; }
+    static void setBrightnessIdx(Context c, int v) { putInt(c, K_BRIGHTNESS, Math.max(0, Math.min(10, v))); }
+
     // Restablecimiento por sección
-    static void restablecerSistema(Context c) {
+    static void restablecerAudio(Context c) {
         prefs(c).edit()
-                .putInt(K_LANGUAGE, 0)
-                .putBoolean(K_FPS_COUNTER, false)
+                .putInt(K_VOL_MASTER, 10)
+                .putInt(K_VOL_MUSIC, 10)
+                .putInt(K_VOL_SFX, 10)
+                .putInt(K_VOL_AMBIENCE, 10)
                 .putBoolean(K_MUSICA, true)
                 .putInt(K_BGM_TRACK, 0)
                 .putString(K_BSO_URI, "")
+                .apply();
+        sincronizarIni(c);
+    }
+
+    static void restablecerSistema(Context c) {
+        prefs(c).edit()
+                .putInt(K_LANGUAGE, 0)
                 .putBoolean(K_AUTO_BACKUP, true)
                 .putBoolean(K_SAFE_MODE, false)
                 .apply();
@@ -827,10 +960,12 @@ final class Ajustes {
         prefs(c).edit()
                 .putInt(K_ASPECT, 0)
                 .putInt(K_FOV_IDX, 3)
+                .putInt(K_BRIGHTNESS, 5)
                 .putBoolean(K_HIDE_BARS, true)
                 .putBoolean(K_IGNORE_SAFE, true)
                 .putBoolean(K_STRETCH, true)
                 .putInt(K_FPS, 60)
+                .putBoolean(K_FPS_COUNTER, false)
                 .putInt(K_VISUAL_FILTER, 0)
                 .putBoolean(K_CRT, false)
                 .putBoolean(K_DITHER, false)
@@ -865,10 +1000,11 @@ final class Ajustes {
     }
 
     static void restablecerTodo(Context c) {
-        restablecerSistema(c);
         restablecerImagen(c);
+        restablecerAudio(c);
         restablecerControles(c);
         restablecerExtras(c);
+        restablecerSistema(c);
     }
 
     private static int roundToEven(float v) {

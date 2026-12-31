@@ -48,7 +48,7 @@ import java.util.Set;
 
 /** Activity de juego: aloja UnityPlayer directamente, carga libmardestrella.so, filtros visuales y Menú Rápido. */
 public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEvents {
-    private static final String[] SECCIONES = { "Juego", "Imagen", "Controles", "Extras", "Sistema" };
+    private static final String[] SECCIONES = { "Juego", "Imagen", "Audio", "Controles", "Extras", "Logros", "Sistema" };
 
     private static final class MenuItem {
         final View view;
@@ -85,7 +85,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private final List<MenuItem> itemsMenu = new ArrayList<>();
     private int seccionMenu = 0;
     private int vistaJuego = 0; // 0=principal, 1=guardar ranuras, 2=cargar ranuras
-    private int vistaExtras = 0; // 0=principal, 1=estadísticas y logros
     private int filaIndice = 0;
     private int quickLoadOnStart = -1;
     private long ultimoAutoBackupMs = 0L;
@@ -600,10 +599,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             vistaJuego = 0;
             filaIndice = 0;
             pintarSeccionMenu();
-        } else if (seccionMenu == 3 && vistaExtras != 0) {
-            vistaExtras = 0;
-            filaIndice = 0;
-            pintarSeccionMenu();
         } else {
             cerrarMenu();
         }
@@ -614,7 +609,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         menuAbierto = true;
         seccionMenu = 0;
         vistaJuego = 0;
-        vistaExtras = 0;
         filaIndice = 0;
         if (mUnityPlayer != null) {
             mUnityPlayer.setFocusable(false);
@@ -711,7 +705,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             t.setBackground(Estilo.pestana(this, activa));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccionMenu = n; vistaJuego = 0; vistaExtras = 0; filaIndice = 0; pintarSeccionMenu(); });
+            t.setOnClickListener(v -> { seccionMenu = n; vistaJuego = 0; filaIndice = 0; pintarSeccionMenu(); });
             t.setFocusable(false);
             pestanasMenu.addView(t, tp);
             if (activa) tabActivaView = t;
@@ -752,7 +746,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 }
                 break;
 
-            case 1: // Imagen (adaptada a Sea of Stars)
+            case 1: // Imagen (sincronizada con Launcher)
                 filaOpcion(Idioma.t(c, "Relación de aspecto"),
                         Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2", "1:1 (Cuadrado)"),
                         new Valor() {
@@ -766,6 +760,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     public int leer() { return Ajustes.fovIndex(c); }
                     public void poner(int v) {
                         Ajustes.setFovIndex(c, v);
+                        aplicarLive();
+                    }
+                });
+                filaOpcion(Idioma.t(c, "Brillo"), Idioma.ta(c, Ajustes.BRIGHT_ES), new Valor() {
+                    public int leer() { return Ajustes.brightnessIdx(c); }
+                    public void poner(int v) {
+                        Ajustes.setBrightnessIdx(c, v);
                         aplicarLive();
                     }
                 });
@@ -808,7 +809,42 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
                 break;
 
-            case 2: // Controles
+            case 2: // Audio (sincronizado con Launcher)
+                filaOpcion(Idioma.t(c, "Volumen general"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volMasterIdx(c); }
+                    public void poner(int v) { Ajustes.setVolMasterIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Volumen de la música"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volMusicIdx(c); }
+                    public void poner(int v) { Ajustes.setVolMusicIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Volumen de los efectos"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volSfxIdx(c); }
+                    public void poner(int v) { Ajustes.setVolSfxIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Volumen ambiental"), Ajustes.VOL_ES, new Valor() {
+                    public int leer() { return Ajustes.volAmbienceIdx(c); }
+                    public void poner(int v) { Ajustes.setVolAmbienceIdx(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Música del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.musicaLanzador(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setMusicaLanzador(c, v == 1); }
+                });
+                filaOpcion(Idioma.t(c, "Pista de música"), Idioma.ta(c, Ajustes.BGM_TRACKS_ES), new Valor() {
+                    public int leer() { return Ajustes.bgmTrack(c); }
+                    public void poner(int v) {
+                        Ajustes.setBsoUri(c, "");
+                        Ajustes.setBgmTrack(c, v);
+                    }
+                });
+                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
+                        confirmarRestablecer(false, () -> {
+                            Ajustes.restablecerAudio(c);
+                            aplicarLive();
+                        }, "Ajustes de la sección restablecidos."));
+                break;
+
+            case 3: // Controles
                 filaOpcion(Idioma.t(c, "Controles táctiles"), Idioma.ta(c, "Auto", "Siempre", "Desactivados"), new Valor() {
                     public int leer() { return Ajustes.touchMode(c); }
                     public void poner(int v) { Ajustes.setTouchMode(c, v); aplicarLive(); }
@@ -842,56 +878,51 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
                 break;
 
-            case 3: // Extras (Trucos, Reliquias, Estadísticas y logros)
-                if (vistaExtras == 1) {
-                    pintarStatsMenu();
-                } else {
-                    botonAccion(Idioma.t(c, "♥  Curar grupo al 100% (HP y MP)"), true, () -> {
-                        cerrarMenu();
-                        MardestrellaBridge.healParty();
-                    });
-                    botonAccion(Idioma.t(c, "🏆  Estadísticas y logros"), false, () -> {
-                        vistaExtras = 1;
-                        filaIndice = 0;
-                        pintarSeccionMenu();
-                    });
-                    filaOpcion(Idioma.t(c, "Invencibilidad (Sin daño)"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                        public int leer() { return Ajustes.godMode(c) ? 1 : 0; }
-                        public void poner(int v) { Ajustes.setGodMode(c, v == 1); MardestrellaBridge.applyExtras(c); }
-                    });
-                    filaOpcion(Idioma.t(c, "Multiplicador de daño"), Idioma.ta(c, Ajustes.DMG_MULT_ES), new Valor() {
-                        public int leer() { return Ajustes.damageMult(c); }
-                        public void poner(int v) { Ajustes.setDamageMult(c, v); MardestrellaBridge.applyExtras(c); }
-                    });
-                    filaOpcion(Idioma.t(c, "Multiplicador de EXP"), Idioma.ta(c, Ajustes.XP_MULT_ES), new Valor() {
-                        public int leer() { return Ajustes.xpMult(c); }
-                        public void poner(int v) { Ajustes.setXpMult(c, v); MardestrellaBridge.applyExtras(c); }
-                    });
-                    filaOpcion(Idioma.t(c, "Multiplicador de Oro"), Idioma.ta(c, Ajustes.GOLD_MULT_ES), new Valor() {
-                        public int leer() { return Ajustes.goldMult(c); }
-                        public void poner(int v) { Ajustes.setGoldMult(c, v); MardestrellaBridge.applyExtras(c); }
-                    });
-                    filaOpcion(Idioma.t(c, "MP infinito"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                        public int leer() { return Ajustes.infiniteMp(c) ? 1 : 0; }
-                        public void poner(int v) { Ajustes.setInfiniteMp(c, v == 1); MardestrellaBridge.applyExtras(c); }
-                    });
-                    filaOpcion(Idioma.t(c, "Combo y Definitiva infinitos"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                        public int leer() { return Ajustes.infiniteComboUlt(c) ? 1 : 0; }
-                        public void poner(int v) { Ajustes.setInfiniteComboUlt(c, v == 1); MardestrellaBridge.applyExtras(c); }
-                    });
-                    final int[] diffSel = { 0 };
-                    String[] diffOpts = Idioma.ta(c, "Historia (Fácil)", "Normal", "Difícil", "Quitar reliquias");
-                    filaOpcion(Idioma.t(c, "Reliquias / Dificultad"), diffOpts, new Valor() {
-                        public int leer() { return diffSel[0]; }
-                        public void poner(int v) {
-                            diffSel[0] = v;
-                            MardestrellaBridge.setDifficulty(v);
-                            mostrarAvisoMenu(diffOpts[v]);
-                        }
-                    });
-                    botonAccion(Idioma.t(c, "↺  Restablecer trucos y Turbo"), false, () ->
-                            confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
-                }
+            case 4: // Extras (Curar, Trucos y Reliquias)
+                botonAccion(Idioma.t(c, "♥  Curar grupo al 100% (HP y MP)"), true, () -> {
+                    cerrarMenu();
+                    MardestrellaBridge.healParty();
+                });
+                filaOpcion(Idioma.t(c, "Invencibilidad (Sin daño)"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.godMode(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setGodMode(c, v == 1); MardestrellaBridge.applyExtras(c); }
+                });
+                filaOpcion(Idioma.t(c, "Multiplicador de daño"), Idioma.ta(c, Ajustes.DMG_MULT_ES), new Valor() {
+                    public int leer() { return Ajustes.damageMult(c); }
+                    public void poner(int v) { Ajustes.setDamageMult(c, v); MardestrellaBridge.applyExtras(c); }
+                });
+                filaOpcion(Idioma.t(c, "Multiplicador de EXP"), Idioma.ta(c, Ajustes.XP_MULT_ES), new Valor() {
+                    public int leer() { return Ajustes.xpMult(c); }
+                    public void poner(int v) { Ajustes.setXpMult(c, v); MardestrellaBridge.applyExtras(c); }
+                });
+                filaOpcion(Idioma.t(c, "Multiplicador de Oro"), Idioma.ta(c, Ajustes.GOLD_MULT_ES), new Valor() {
+                    public int leer() { return Ajustes.goldMult(c); }
+                    public void poner(int v) { Ajustes.setGoldMult(c, v); MardestrellaBridge.applyExtras(c); }
+                });
+                filaOpcion(Idioma.t(c, "MP infinito"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.infiniteMp(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setInfiniteMp(c, v == 1); MardestrellaBridge.applyExtras(c); }
+                });
+                filaOpcion(Idioma.t(c, "Combo y Definitiva infinitos"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.infiniteComboUlt(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setInfiniteComboUlt(c, v == 1); MardestrellaBridge.applyExtras(c); }
+                });
+                final int[] diffSel = { 0 };
+                String[] diffOpts = Idioma.ta(c, "Historia (Fácil)", "Normal", "Difícil", "Quitar reliquias");
+                filaOpcion(Idioma.t(c, "Reliquias / Dificultad"), diffOpts, new Valor() {
+                    public int leer() { return diffSel[0]; }
+                    public void poner(int v) {
+                        diffSel[0] = v;
+                        MardestrellaBridge.setDifficulty(v);
+                        mostrarAvisoMenu(diffOpts[v]);
+                    }
+                });
+                botonAccion(Idioma.t(c, "↺  Restablecer trucos y Turbo"), false, () ->
+                        confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
+                break;
+
+            case 5: // Logros
+                pintarLogrosMenu();
                 break;
 
             default: { // Sistema (última pestaña)
@@ -912,6 +943,14 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     finishAffinity();
                     System.exit(0);
                 });
+                filaOpcion(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
+                    public int leer() { return Ajustes.language(c); }
+                    public void poner(int v) {
+                        Ajustes.setLanguage(c, v);
+                        aplicarLive();
+                        uiHandler.post(JuegoActivity.this::pintarSeccionMenu);
+                    }
+                });
                 filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
@@ -923,7 +962,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     mostrarAvisoMenu(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
-                        confirmarRestablecer(true, () -> Ajustes.restablecerTodo(c), "Todos los ajustes restablecidos."));
+                        confirmarRestablecer(true, () -> {
+                            Ajustes.restablecerTodo(c);
+                            aplicarLive();
+                        }, "Todos los ajustes restablecidos."));
                 break;
             }
         }
@@ -931,7 +973,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         enfocarFilaActual();
     }
 
-    private void pintarStatsMenu() {
+    private void pintarLogrosMenu() {
         final Context c = this;
         java.util.Map<String, String> st = new java.util.HashMap<>(Ajustes.leerStatsGuardado(c));
         String live = MardestrellaBridge.gameStats();
@@ -945,35 +987,113 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 }
             }
         }
-        DisplayMetrics dm = getResources().getDisplayMetrics();
+        List<Ajustes.LogroInfo> logros = Ajustes.leerLogros(c, MardestrellaBridge.achievements());
         Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
         String zone = st.getOrDefault("zone", "");
         String level = st.getOrDefault("level", "0");
         String time = st.getOrDefault("playTime", "");
         String saves = st.getOrDefault("saves", "0");
         String deaths = st.getOrDefault("deaths", "0");
-        String ach = st.getOrDefault("achievements", "—");
         String autoBak = Ajustes.fechaAutoBackup(c);
 
+        String achSummary;
+        if (!logros.isEmpty()) {
+            int u = 0;
+            for (Ajustes.LogroInfo a : logros) {
+                if (a.unlocked) u++;
+            }
+            int pct = Math.round(u * 100f / logros.size());
+            achSummary = u + "/" + logros.size() + " (" + pct + "%)";
+        } else {
+            achSummary = st.getOrDefault("achievements", "—");
+        }
+
+        filaInfo(Idioma.t(c, "Logros desbloqueados"), achSummary);
         filaInfo(Idioma.t(c, "Zona actual"), zone.isEmpty() ? "—" : zone);
         filaInfo(Idioma.t(c, "Nivel del grupo"), "0".equals(level) ? "—" : ("Nv." + level));
         filaInfo(Idioma.t(c, "Tiempo jugado"), time.isEmpty() ? "—" : time);
         filaInfo(Idioma.t(c, "Guardados / Derrotas"), saves + "  /  " + deaths);
-        filaInfo(Idioma.t(c, "Logros desbloqueados"), ach);
         filaInfo(Idioma.t(c, "Consola detectada"), perfil.nombre);
-        filaInfo(Idioma.t(c, "Resolución / Turbo"),
-                Ajustes.resumenResolucion(c, Math.max(dm.widthPixels, dm.heightPixels), Math.min(dm.widthPixels, dm.heightPixels))
-                        + "  ·  " + Ajustes.TURBO_SHORT[Ajustes.turboMode(c)]);
         filaInfo(Idioma.t(c, "Auto-backup"), autoBak.isEmpty() ? Idioma.t(c, "Sin copia") : autoBak);
 
-        botonAccion(Idioma.t(c, "↩  Volver"), true, () -> {
-            vistaExtras = 0;
-            filaIndice = 0;
-            pintarSeccionMenu();
+        if (logros.isEmpty()) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            card.setBackground(Estilo.fila(this));
+            card.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 14), Estilo.dp(this, 22), Estilo.dp(this, 14));
+            TextView tv = Estilo.texto(this, Idioma.t(c, "Inicia una partida para sincronizar los logros de Sea of Stars."), 12.2f, Estilo.TENUE, false);
+            tv.setGravity(Gravity.CENTER);
+            card.addView(tv, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = Estilo.dp(this, 6);
+            lp.bottomMargin = Estilo.dp(this, 4);
+            filasMenu.addView(card, lp);
+        } else {
+            for (Ajustes.LogroInfo a : logros) {
+                filaLogro(a);
+            }
+        }
+    }
+
+    private void filaLogro(Ajustes.LogroInfo a) {
+        final int idx = itemsMenu.size();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackground(Estilo.fila(this));
+        row.setPadding(Estilo.dp(this, 20), Estilo.dp(this, 8), Estilo.dp(this, 20), Estilo.dp(this, 8));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        boolean ocultar = a.hidden && !a.unlocked;
+        String titulo = (a.unlocked ? "🏆  " : "🔒  ") + (ocultar ? Idioma.t(this, "Logro oculto") : a.title);
+        TextView tvTitle = Estilo.texto(this, titulo, 12.2f, a.unlocked ? Estilo.AMBAR : Estilo.TEXTO, true);
+        top.addView(tvTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        String badge;
+        if (a.unlocked) {
+            badge = Idioma.t(this, "Completado");
+        } else if (a.target > 1) {
+            badge = a.progress + "/" + a.target;
+        } else {
+            badge = "";
+        }
+        if (!badge.isEmpty()) {
+            TextView tvBadge = Estilo.texto(this, badge, 11.2f, a.unlocked ? Estilo.CIAN : Estilo.TENUE, true);
+            tvBadge.setGravity(Gravity.END);
+            LinearLayout.LayoutParams lpB = new LinearLayout.LayoutParams(-2, -2);
+            lpB.leftMargin = Estilo.dp(this, 8);
+            top.addView(tvBadge, lpB);
+        }
+        row.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+        if (!ocultar && a.desc != null && !a.desc.isEmpty()) {
+            TextView tvDesc = Estilo.texto(this, a.desc, 10.8f, Estilo.TENUE, false);
+            LinearLayout.LayoutParams lpD = new LinearLayout.LayoutParams(-1, -2);
+            lpD.topMargin = Estilo.dp(this, 2);
+            row.addView(tvDesc, lpD);
+        }
+
+        Estilo.foco(row, 8, () -> {
+            filaIndice = idx;
+            scrollMenu.centrarSuave(row);
         });
+        row.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+        });
+        itemsMenu.add(new MenuItem(row, null, null, null));
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Estilo.dp(this, 3);
+        lp.bottomMargin = Estilo.dp(this, 3);
+        filasMenu.addView(row, lp);
     }
 
     private void filaInfo(String label, String valor) {
+        final int idx = itemsMenu.size();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -984,6 +1104,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         TextView tv = Estilo.texto(this, valor, 12.2f, Estilo.AMBAR, true);
         tv.setGravity(Gravity.END);
         row.addView(tv, new LinearLayout.LayoutParams(-2, -2));
+        Estilo.foco(row, 8, () -> {
+            filaIndice = idx;
+            scrollMenu.centrarSuave(row);
+        });
+        row.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+        });
+        itemsMenu.add(new MenuItem(row, null, null, null));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Estilo.dp(this, 3);
         lp.bottomMargin = Estilo.dp(this, 3);
@@ -1172,7 +1301,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         int delta = (kc == KeyEvent.KEYCODE_BUTTON_R1) ? 1 : (SECCIONES.length - 1);
                         seccionMenu = (seccionMenu + delta) % SECCIONES.length;
                         vistaJuego = 0;
-                        vistaExtras = 0;
                         filaIndice = 0;
                         pintarSeccionMenu();
                     }
