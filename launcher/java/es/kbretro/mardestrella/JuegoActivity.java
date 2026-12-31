@@ -24,7 +24,9 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Display;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -266,6 +268,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
         try {
             Estilo.pantallaCompleta(this);
+            aplicarFrecuenciaPantalla();
             construirOverlays();
             actualizarHudAuxiliar();
             Ajustes.anotarTrace(this, "05: after construirOverlays");
@@ -359,6 +362,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         Ajustes.anotarTrace(this, "08: onResume enter");
         try {
             Estilo.pantallaCompleta(this);
+            aplicarFrecuenciaPantalla();
             if (mUnityPlayer != null) mUnityPlayer.onResume();
             if (bridgeIniciado) MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
@@ -639,8 +643,66 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         aplicarLive();
     }
 
+    private void aplicarFrecuenciaPantalla() {
+        try {
+            int fps = Ajustes.targetFps(this);
+            float targetHz = (fps >= 120) ? 120f : 60f;
+            Window w = getWindow();
+            if (w == null) return;
+            WindowManager.LayoutParams lp = w.getAttributes();
+            boolean changed = Math.abs(lp.preferredRefreshRate - targetHz) > 0.5f;
+            lp.preferredRefreshRate = targetHz;
+            if (Build.VERSION.SDK_INT >= 23) {
+                Display disp = null;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    try { disp = getDisplay(); } catch (Throwable ignored) {}
+                }
+                if (disp == null && getWindowManager() != null) {
+                    disp = getWindowManager().getDefaultDisplay();
+                }
+                if (disp != null) {
+                    Display.Mode cur = disp.getMode();
+                    Display.Mode[] modes = disp.getSupportedModes();
+                    Display.Mode best = null;
+                    float bestDiff = Float.MAX_VALUE;
+                    for (Display.Mode m : modes) {
+                        if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                                && m.getPhysicalHeight() == cur.getPhysicalHeight()) {
+                            float hz = m.getRefreshRate();
+                            float diff = Math.abs(hz - targetHz);
+                            if (hz <= targetHz + 2f && diff < bestDiff) {
+                                bestDiff = diff;
+                                best = m;
+                            }
+                        }
+                    }
+                    if (best == null) {
+                        for (Display.Mode m : modes) {
+                            if (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                                    && m.getPhysicalHeight() == cur.getPhysicalHeight()) {
+                                float diff = Math.abs(m.getRefreshRate() - targetHz);
+                                if (diff < bestDiff) {
+                                    bestDiff = diff;
+                                    best = m;
+                                }
+                            }
+                        }
+                    }
+                    if (best != null && lp.preferredDisplayModeId != best.getModeId()) {
+                        lp.preferredDisplayModeId = best.getModeId();
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                w.setAttributes(lp);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void aplicarLive() {
         try {
+            aplicarFrecuenciaPantalla();
             MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
         } catch (Throwable t) {
@@ -742,6 +804,14 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     filaOpcion(Idioma.t(c, "Velocidad Turbo"), Idioma.ta(c, Ajustes.TURBO_ES), new Valor() {
                         public int leer() { return Ajustes.turboMode(c); }
                         public void poner(int v) { Ajustes.setTurboMode(c, v); aplicarLive(); }
+                    });
+                    filaOpcion(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
+                        public int leer() { return Ajustes.language(c); }
+                        public void poner(int v) {
+                            Ajustes.setLanguage(c, v);
+                            aplicarLive();
+                            uiHandler.post(JuegoActivity.this::pintarSeccionMenu);
+                        }
                     });
                 }
                 break;
@@ -942,14 +1012,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
                     finishAffinity();
                     System.exit(0);
-                });
-                filaOpcion(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
-                    public int leer() { return Ajustes.language(c); }
-                    public void poner(int v) {
-                        Ajustes.setLanguage(c, v);
-                        aplicarLive();
-                        uiHandler.post(JuegoActivity.this::pintarSeccionMenu);
-                    }
                 });
                 filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }

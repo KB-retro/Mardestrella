@@ -519,6 +519,10 @@ public class OpcionesActivity extends Activity {
                         public int leer() { return Ajustes.turboMode(c); }
                         public void poner(int v) { Ajustes.setTurboMode(c, v); }
                     });
+                    fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
+                        public int leer() { return Ajustes.language(c); }
+                        public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
+                    });
                     botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
                             () -> startActivity(new Intent(this, BackupActivity.class)));
                 }
@@ -708,10 +712,6 @@ public class OpcionesActivity extends Activity {
                     pintarCreditos(dm);
                 } else {
                     Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
-                    fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
-                        public int leer() { return Ajustes.language(c); }
-                        public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
-                    });
                     fila(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
                         public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
                         public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }

@@ -131,7 +131,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.13 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.14 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -210,6 +210,10 @@ void (*fnRectTransformGetSizeDeltaInjected)(void* rt, Vec2* out) = nullptr;
 void (*fnRectTransformSetSizeDeltaInjected)(void* rt, const Vec2* size) = nullptr;
 void* (*fnComponentGetGameObject)(void* comp) = nullptr;
 void (*fnGameObjectSetActive)(void* go, uint8_t value) = nullptr;
+int (*fnQualityGetVsync)() = nullptr;
+void (*fnQualitySetVsync)(int count) = nullptr;
+int (*fnQualityGetVsyncIl2)(const void* method) = nullptr;
+void (*fnQualitySetVsyncIl2)(int count, const void* method) = nullptr;
 
 // Resolved URP methods (no extra hooks needed — invoked on UnityMain)
 void* (*fnGraphicsGetCurrentRP)(const void* method) = nullptr;
@@ -359,10 +363,15 @@ void ApplyFpsIfNeeded() {
     if (!fnAppSetTargetFps) return;
     const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
     const int fps = config::g.targetFps.load(std::memory_order_relaxed);
-    if (gen == g_appliedGenFps && (!fnAppGetTargetFps || fnAppGetTargetFps() == fps)) return;
+    const int curVsync = fnQualityGetVsync ? fnQualityGetVsync()
+                       : (fnQualityGetVsyncIl2 ? fnQualityGetVsyncIl2(nullptr) : -1);
+    const int curFps = fnAppGetTargetFps ? fnAppGetTargetFps() : -1;
+    if (gen == g_appliedGenFps && curVsync <= 0 && curFps == fps) return;
     g_appliedGenFps = gen;
+    if (fnQualitySetVsync) fnQualitySetVsync(0);
+    else if (fnQualitySetVsyncIl2) fnQualitySetVsyncIl2(0, nullptr);
     fnAppSetTargetFps(fps);
-    LOGI("Applied targetFrameRate=%d", fps);
+    LOGI("Applied targetFrameRate=%d (vSyncCount=0, prevVsync=%d, prevFps=%d)", fps, curVsync, curFps);
 }
 
 void ApplyUrpSettingsIfNeeded() {
@@ -639,7 +648,13 @@ void* (*fnAchMgrGetAll)(void* self, const void* method) = nullptr;
 void* (*fnAchMgrGetState)(void* self, void* achRef, const void* method) = nullptr;
 void* (*fnAchDataGetRef)(void* self, const void* method) = nullptr;
 void* (*fnLocGetText1)(void* self, il2cpp::String* locId, const void* method) = nullptr;
+void* (*fnLocGetText4)(void* self, il2cpp::String* cat, il2cpp::String* locId, void* controller, void* player, const void* method) = nullptr;
+uint8_t (*fnLocIsCatLoaded)(void* self, il2cpp::String* cat, const void* method) = nullptr;
+uint8_t (*fnLocIsCatLoading)(void* self, il2cpp::String* cat, const void* method) = nullptr;
+void (*fnLocLoadCategory)(void* self, il2cpp::String* cat, const void* method) = nullptr;
 void (*origAchRestoreSaveData)(void* self, void* saveData, const void* method) = nullptr;
+std::atomic<bool> g_achLocPending{false};
+std::atomic<int> g_achRetryFrames{0};
 
 std::size_t g_offAchName = 0;
 bool g_hasAchName = false;
@@ -661,6 +676,8 @@ bool g_hasAchStateUnlocked = false;
 std::size_t g_offAchStateProgress = 0;
 bool g_hasAchStateProgress = false;
 
+std::size_t g_offLocCatStr = 0;
+bool g_hasLocCatStr = false;
 std::size_t g_offLocIdStr = 0;
 bool g_hasLocIdStr = false;
 
@@ -701,17 +718,40 @@ std::string PrettifyAchievementId(const std::string& raw) {
     return SanitizePipeField(out);
 }
 
-std::string ResolveLocText(void* lm, void* achData, std::size_t offLocField) {
+std::string ResolveLocText(void* lm, void* achData, std::size_t offLocField, bool& outPendingCat) {
     if (!achData || !g_hasLocIdStr || g_offLocIdStr < 0x10) return {};
+    auto* catStr = (g_hasLocCatStr && g_offLocCatStr >= 0x10)
+            ? FieldAt<il2cpp::String*>(achData, offLocField + (g_offLocCatStr - 0x10))
+            : nullptr;
     auto* locStr = FieldAt<il2cpp::String*>(achData, offLocField + (g_offLocIdStr - 0x10));
     if (!locStr) return {};
     const std::string rawKey = il2cpp::StringToUtf8(locStr);
     if (rawKey.empty()) return {};
-    if (IsUnityObjectAlive(lm) && fnLocGetText1) {
-        auto* resolvedObj = static_cast<il2cpp::String*>(fnLocGetText1(lm, locStr, nullptr));
+    if (IsUnityObjectAlive(lm)) {
+        il2cpp::String* resolvedObj = nullptr;
+        if (catStr != nullptr) {
+            if (fnLocIsCatLoaded && !fnLocIsCatLoaded(lm, catStr, nullptr)) {
+                outPendingCat = true;
+                if (fnLocLoadCategory && (!fnLocIsCatLoading || !fnLocIsCatLoading(lm, catStr, nullptr))) {
+                    fnLocLoadCategory(lm, catStr, nullptr);
+                }
+                return {};
+            }
+            if (fnLocGetText4) {
+                resolvedObj = static_cast<il2cpp::String*>(fnLocGetText4(lm, catStr, locStr, nullptr, nullptr, nullptr));
+            }
+        }
+        if (!resolvedObj && fnLocGetText1) {
+            resolvedObj = static_cast<il2cpp::String*>(fnLocGetText1(lm, locStr, nullptr));
+        }
         if (resolvedObj) {
             const std::string res = SanitizePipeField(il2cpp::StringToUtf8(resolvedObj));
-            if (!res.empty() && res != rawKey && res.find('[') == std::string::npos) {
+            if (!res.empty()
+                    && res != rawKey
+                    && res.find("::") == std::string::npos
+                    && res.find('[') == std::string::npos
+                    && res.rfind("UnknownCategory", 0) != 0
+                    && res.rfind("ACHIEVEMENT_", 0) != 0) {
                 return res;
             }
         }
@@ -764,6 +804,7 @@ void ReadAndCacheAchievements() {
     std::vector<AchRow> rows;
     rows.reserve(static_cast<std::size_t>(count));
     int unlockedCount = 0;
+    bool pendingCat = false;
 
     auto** dataArr = reinterpret_cast<void**>(static_cast<uint8_t*>(items) + 0x20);
     for (int32_t i = 0; i < count; ++i) {
@@ -791,7 +832,7 @@ void ReadAndCacheAchievements() {
             if (row.progress < row.target) row.progress = row.target;
         }
 
-        if (g_hasAchName) row.title = ResolveLocText(lm, data, g_offAchName);
+        if (g_hasAchName) row.title = ResolveLocText(lm, data, g_offAchName, pendingCat);
         if (row.title.empty() && g_hasAchSteamId) {
             auto* sid = FieldAt<il2cpp::String*>(data, g_offAchSteamId);
             if (sid) row.title = PrettifyAchievementId(il2cpp::StringToUtf8(sid));
@@ -799,11 +840,16 @@ void ReadAndCacheAchievements() {
         if (row.title.empty()) {
             row.title = "Logro " + std::to_string(i + 1);
         }
-        if (g_hasAchDesc) row.desc = ResolveLocText(lm, data, g_offAchDesc);
+        if (g_hasAchDesc) row.desc = ResolveLocText(lm, data, g_offAchDesc, pendingCat);
         row.title = SanitizePipeField(row.title);
         row.desc = SanitizePipeField(row.desc);
 
         rows.push_back(std::move(row));
+    }
+
+    g_achLocPending.store(pendingCat, std::memory_order_relaxed);
+    if (pendingCat) {
+        return; // wait until localization category finishes loading before writing cache
     }
 
     if (rows.empty()) return;
@@ -1111,10 +1157,19 @@ uint8_t HookSaveMgrCanContinue(void* self, const void* method) {
     return origSaveMgrCanContinue(self, method);
 }
 
+void (*fnSaveMgrLoadSlotSetLast)(void* self, void* slot, const void* method) = nullptr;
+void (*fnTitleAssignCtrl)(void* self, const void* method) = nullptr;
+void (*fnTitleOnContinue)(void* self, const void* method) = nullptr;
+std::atomic<void*> g_titleScreen{nullptr};
+std::atomic<bool> g_titleSeqLoaded{false};
+std::atomic<bool> g_titleChoicesShown{false};
+std::atomic<int> g_inGameLoadDelay{0};
+
 void HookTitleSeqOnTitleLoaded(void* self, const void* method) {
     if (self) {
         g_titleSeqMgr.store(self, std::memory_order_relaxed);
-        g_titleReadyFrames.store(1, std::memory_order_release);
+        g_titleSeqLoaded.store(true, std::memory_order_release);
+        g_titleReadyFrames.store(0, std::memory_order_release);
     }
     origTitleSeqOnTitleLoaded(self, method);
 }
@@ -1128,14 +1183,37 @@ void HookTitleSeqOnSaveLoaded(void* self, const void* method) {
 void HookTitleSeqOnDestroy(void* self, const void* method) {
     if (self && g_titleSeqMgr.load(std::memory_order_relaxed) == self) {
         g_titleSeqMgr.store(nullptr, std::memory_order_relaxed);
+        g_titleSeqLoaded.store(false, std::memory_order_release);
+        g_titleChoicesShown.store(false, std::memory_order_release);
+        g_titleScreen.store(nullptr, std::memory_order_relaxed);
         g_titleReadyFrames.store(0, std::memory_order_release);
     }
     origTitleSeqOnDestroy(self, method);
 }
 
-void TriggerLoadSlot(int req) {
+void TriggerLoadSlot(int req, void* titleScreen) {
     void* sm = g_saveManager.load(std::memory_order_relaxed);
     void* tsm = g_titleSeqMgr.load(std::memory_order_relaxed);
+    if (!IsUnityObjectAlive(titleScreen)) {
+        titleScreen = g_titleScreen.load(std::memory_order_relaxed);
+    }
+    if (IsUnityObjectAlive(titleScreen) && fnTitleAssignCtrl) {
+        fnTitleAssignCtrl(titleScreen, nullptr);
+    }
+    if (req == 0) {
+        if (IsUnityObjectAlive(tsm) && fnTitleSeqOnContinue) {
+            LOGI("QuickLoad req=0 via TitleSequenceManager.OnContinueSelected");
+            fnTitleSeqOnContinue(tsm, nullptr);
+            jni_bridge::ShowGameToast("Cargando partida…");
+            return;
+        }
+        if (IsUnityObjectAlive(titleScreen) && fnTitleOnContinue) {
+            LOGI("QuickLoad req=0 via TitleScreen.OnContinue");
+            fnTitleOnContinue(titleScreen, nullptr);
+            jni_bridge::ShowGameToast("Cargando partida…");
+            return;
+        }
+    }
     if (IsUnityObjectAlive(sm) && fnTitleSeqContinueSaveFile) {
         void* slot = nullptr;
         if (req >= 1 && fnSaveMgrGetSlot) {
@@ -1145,17 +1223,15 @@ void TriggerLoadSlot(int req) {
             slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
         }
         if (slot) {
-            LOGI("Triggering ContinueSaveFile for req=%d", req);
+            if (fnSaveMgrLoadSlotSetLast) {
+                fnSaveMgrLoadSlotSetLast(sm, slot, nullptr);
+            }
+            LOGI("Triggering ContinueSaveFile for req=%d (LoadSaveSlotAndSetLastIndex called=%d)",
+                 req, fnSaveMgrLoadSlotSetLast ? 1 : 0);
             fnTitleSeqContinueSaveFile(slot, nullptr);
             jni_bridge::ShowGameToast("Cargando partida…");
             return;
         }
-    }
-    if (req == 0 && IsUnityObjectAlive(tsm) && fnTitleSeqOnContinue) {
-        LOGI("Fallback to TitleSequenceManager.OnContinueSelected");
-        fnTitleSeqOnContinue(tsm, nullptr);
-        jni_bridge::ShowGameToast("Cargando partida…");
-        return;
     }
     jni_bridge::ShowGameToast("No se encontraron partidas guardadas.");
 }
@@ -1221,6 +1297,10 @@ void HookTitleMobileRefresh(void* self, const void* method) {
 }
 
 void HookTitleMobileShowChoices(void* self, const void* method) {
+    if (self) {
+        g_titleScreen.store(self, std::memory_order_relaxed);
+        g_titleChoicesShown.store(true, std::memory_order_release);
+    }
     origTitleMobileShowChoices(self, method);
     HideTitleScreenButtons(self);
 }
@@ -1284,6 +1364,7 @@ void ApplyGameOptionsIfNeeded() {
             const int32_t targetLang = (langPref == 1) ? 7 : 0;
             if (fnLocGetLang(lm, nullptr) != targetLang) {
                 fnLocSetLang(lm, targetLang, nullptr);
+                g_achLocPending.store(true, std::memory_order_relaxed);
                 LOGI("Synced LocalizationManager language=%d", targetLang);
             }
         }
@@ -1291,15 +1372,16 @@ void ApplyGameOptionsIfNeeded() {
 }
 
 void HookTitleScreenUpdate(void* self, const void* method) {
+    if (self) g_titleScreen.store(self, std::memory_order_relaxed);
     origTitleScreenUpdate(self, method);
     HideTitleScreenButtons(self);
     const int pending = config::g.pendingQuickLoad.load(std::memory_order_acquire);
-    if (pending < 0 || !g_saveDataReady.load(std::memory_order_acquire)) return;
+    if (pending < 0 || !g_saveDataReady.load(std::memory_order_acquire) || !g_titleSeqLoaded.load(std::memory_order_acquire)) return;
     const int frames = g_titleReadyFrames.fetch_add(1, std::memory_order_relaxed);
-    if (frames < 15) return;
+    if (!g_titleChoicesShown.load(std::memory_order_acquire) && frames < 60) return;
     const int req = config::g.pendingQuickLoad.exchange(-1, std::memory_order_acq_rel);
     if (req >= 0) {
-        TriggerLoadSlot(req);
+        TriggerLoadSlot(req, self);
     }
 }
 
@@ -1326,24 +1408,38 @@ void ProcessSaveLoadRequests() {
         }
     }
 
-    const int loadReq = config::g.pendingInGameLoadSlot.exchange(-1, std::memory_order_acq_rel);
-    if (loadReq >= 0) {
-        void* sm = g_saveManager.load(std::memory_order_relaxed);
-        if (!IsUnityObjectAlive(sm) || !fnTitleSeqContinueSaveFile) {
-            jni_bridge::ShowGameToast("No se pudo acceder a las partidas guardadas.");
-        } else {
-            void* slot = nullptr;
-            if (loadReq == 0) {
-                if (fnSaveMgrGetMostRecent) slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
-            } else if (fnSaveMgrGetSlot) {
-                slot = fnSaveMgrGetSlot(sm, loadReq - 1, nullptr);
-            }
-            if (slot != nullptr) {
-                fnTitleSeqContinueSaveFile(slot, nullptr);
+    if (config::g.pendingInGameLoadSlot.load(std::memory_order_acquire) >= 0) {
+        const int d = g_inGameLoadDelay.fetch_add(1, std::memory_order_relaxed);
+        if (d < 3) return;
+        g_inGameLoadDelay.store(0, std::memory_order_relaxed);
+        const int loadReq = config::g.pendingInGameLoadSlot.exchange(-1, std::memory_order_acq_rel);
+        if (loadReq >= 0) {
+            void* sm = g_saveManager.load(std::memory_order_relaxed);
+            void* tsm = g_titleSeqMgr.load(std::memory_order_relaxed);
+            if (loadReq == 0 && IsUnityObjectAlive(tsm) && fnTitleSeqOnContinue) {
+                fnTitleSeqOnContinue(tsm, nullptr);
                 jni_bridge::ShowGameToast("Cargando partida…");
-                LOGI("InGameLoad req=%d triggered", loadReq);
+                LOGI("InGameLoad req=0 via TitleSequenceManager.OnContinueSelected");
+            } else if (!IsUnityObjectAlive(sm) || !fnTitleSeqContinueSaveFile) {
+                jni_bridge::ShowGameToast("No se pudo acceder a las partidas guardadas.");
             } else {
-                jni_bridge::ShowGameToast("Esta ranura está vacía.");
+                void* slot = nullptr;
+                if (loadReq == 0) {
+                    if (fnSaveMgrGetMostRecent) slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
+                } else if (fnSaveMgrGetSlot) {
+                    slot = fnSaveMgrGetSlot(sm, loadReq - 1, nullptr);
+                }
+                if (slot != nullptr) {
+                    if (fnSaveMgrLoadSlotSetLast) {
+                        fnSaveMgrLoadSlotSetLast(sm, slot, nullptr);
+                    }
+                    fnTitleSeqContinueSaveFile(slot, nullptr);
+                    jni_bridge::ShowGameToast("Cargando partida…");
+                    LOGI("InGameLoad req=%d triggered (LoadSaveSlotAndSetLastIndex=%d)",
+                         loadReq, fnSaveMgrLoadSlotSetLast ? 1 : 0);
+                } else {
+                    jni_bridge::ShowGameToast("Esta ranura está vacía.");
+                }
             }
         }
     }
@@ -1359,6 +1455,12 @@ void HookMobileLateUpdate(void* self, const void* method) {
     ApplyGameOptionsIfNeeded();
     ProcessCheatActions();
     ProcessSaveLoadRequests();
+    if (g_achLocPending.load(std::memory_order_relaxed)) {
+        if (g_achRetryFrames.fetch_add(1, std::memory_order_relaxed) >= 30) {
+            g_achRetryFrames.store(0, std::memory_order_relaxed);
+            ReadAndCacheAchievements();
+        }
+    }
     if (g_statsFrameCounter.fetch_add(1, std::memory_order_relaxed) >= 150) {
         g_statsFrameCounter.store(0, std::memory_order_relaxed);
         RefreshSlotsAndStatsCache();
@@ -1601,6 +1703,8 @@ void ResolveUnityIcalls() {
     fnRectTransformSetSizeDeltaInjected = reinterpret_cast<decltype(fnRectTransformSetSizeDeltaInjected)>(icall("UnityEngine.RectTransform::set_sizeDelta_Injected"));
     fnComponentGetGameObject = reinterpret_cast<decltype(fnComponentGetGameObject)>(icall("UnityEngine.Component::get_gameObject"));
     fnGameObjectSetActive = reinterpret_cast<decltype(fnGameObjectSetActive)>(icall("UnityEngine.GameObject::SetActive"));
+    fnQualityGetVsync = reinterpret_cast<decltype(fnQualityGetVsync)>(icall("UnityEngine.QualitySettings::get_vSyncCount"));
+    fnQualitySetVsync = reinterpret_cast<decltype(fnQualitySetVsync)>(icall("UnityEngine.QualitySettings::set_vSyncCount"));
 }
 
 void InstallRemainingHooksOnMainThread() {
@@ -1714,6 +1818,7 @@ void InstallRemainingHooksOnMainThread() {
         fnSaveMgrSaveToSlot = reinterpret_cast<decltype(fnSaveMgrSaveToSlot)>(il2cpp::FindMethodPtr(cls, "SaveLoadedSaveToSlotIndex", 1));
         fnSaveMgrGetSlot = reinterpret_cast<decltype(fnSaveMgrGetSlot)>(il2cpp::FindMethodPtr(cls, "GetSaveSlot", 1));
         fnSaveMgrGetMostRecent = reinterpret_cast<decltype(fnSaveMgrGetMostRecent)>(il2cpp::FindMethodPtr(cls, "GetMostRecentSaveSlot", 1));
+        fnSaveMgrLoadSlotSetLast = reinterpret_cast<decltype(fnSaveMgrLoadSlotSetLast)>(il2cpp::FindMethodPtr(cls, "LoadSaveSlotAndSetLastIndex", 1));
         fnSaveMgrCanContinue = reinterpret_cast<decltype(fnSaveMgrCanContinue)>(il2cpp::FindMethodPtr(cls, "CanUseContinue", 0));
 
         HookFn(il2cpp::FindMethodPtr(cls, "OnInitialSaveDataLoadingDone", 0), HookSaveMgrOnInitDone, &origSaveMgrOnInitDone, "SaveManager.OnInitialSaveDataLoadingDone");
@@ -1731,6 +1836,8 @@ void InstallRemainingHooksOnMainThread() {
     }
     if (auto* cls = il2cpp::FindClass("", "TitleScreen")) {
         g_hasTitleOptionsBtn = il2cpp::FindFieldOffset(cls, "optionsButton", g_offTitleOptionsBtn);
+        fnTitleAssignCtrl = reinterpret_cast<decltype(fnTitleAssignCtrl)>(il2cpp::FindMethodPtr(cls, "AssignFirstPlayerController", 0));
+        fnTitleOnContinue = reinterpret_cast<decltype(fnTitleOnContinue)>(il2cpp::FindMethodPtr(cls, "OnContinue", 0));
         HookFn(il2cpp::FindMethodPtr(cls, "Update", 0), HookTitleScreenUpdate, &origTitleScreenUpdate, "TitleScreen.Update");
     }
 
@@ -1818,13 +1925,28 @@ void InstallRemainingHooksOnMainThread() {
         g_hasAchStateProgress = il2cpp::FindFieldOffset(cls, "progress", g_offAchStateProgress);
     }
     if (auto* cls = il2cpp::FindClass("Sabotage.Localization", "LocalizationId")) {
+        g_hasLocCatStr = il2cpp::FindFieldOffset(cls, "categoryName", g_offLocCatStr);
         g_hasLocIdStr = il2cpp::FindFieldOffset(cls, "locId", g_offLocIdStr);
     }
     g_clsLocMgr = il2cpp::FindClass("Sabotage.Localization", "LocalizationManager");
     if (g_clsLocMgr) {
         fnLocGetText1 = reinterpret_cast<decltype(fnLocGetText1)>(il2cpp::FindMethodPtr(g_clsLocMgr, "GetText", 1));
+        fnLocGetText4 = reinterpret_cast<decltype(fnLocGetText4)>(il2cpp::FindMethodPtr(g_clsLocMgr, "GetText", 4));
+        fnLocIsCatLoaded = reinterpret_cast<decltype(fnLocIsCatLoaded)>(il2cpp::FindMethodPtr(g_clsLocMgr, "IsCategoryLoaded", 1));
+        fnLocIsCatLoading = reinterpret_cast<decltype(fnLocIsCatLoading)>(il2cpp::FindMethodPtr(g_clsLocMgr, "IsCategoryLoading", 1));
+        fnLocLoadCategory = reinterpret_cast<decltype(fnLocLoadCategory)>(il2cpp::FindMethodPtr(g_clsLocMgr, "LoadCategory", 1));
         fnLocGetLang = reinterpret_cast<decltype(fnLocGetLang)>(il2cpp::FindMethodPtr(g_clsLocMgr, "get_CurrentLanguage", 0));
         fnLocSetLang = reinterpret_cast<decltype(fnLocSetLang)>(il2cpp::FindMethodPtr(g_clsLocMgr, "SetCurrentLanguage", 1));
+    }
+    if (!fnQualityGetVsync || !fnQualitySetVsync) {
+        if (auto* clsQ = il2cpp::FindClass("UnityEngine", "QualitySettings")) {
+            if (!fnQualityGetVsync) {
+                fnQualityGetVsyncIl2 = reinterpret_cast<decltype(fnQualityGetVsyncIl2)>(il2cpp::FindMethodPtr(clsQ, "get_vSyncCount", 0));
+            }
+            if (!fnQualitySetVsync) {
+                fnQualitySetVsyncIl2 = reinterpret_cast<decltype(fnQualitySetVsyncIl2)>(il2cpp::FindMethodPtr(clsQ, "set_vSyncCount", 1));
+            }
+        }
     }
 
     // 14. v1.0.12: Hide TitleScreenMobile extra buttons + synced AudioManager / PostProcessManager options

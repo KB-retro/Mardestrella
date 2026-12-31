@@ -30,7 +30,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.13";
+    static final String VERSION = "1.0.14";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -270,13 +270,16 @@ final class Ajustes {
             SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
+                    .putBoolean(K_AUTO_BACKUP, false)
                     .putInt(K_QUICK_LOAD, -1);
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
                     || "1.0.7".equals(prev) || "1.0.8".equals(prev)
                     || "1.0.9".equals(prev) || "1.0.10".equals(prev)
-                    || "1.0.11".equals(prev) || "1.0.12".equals(prev);
+                    || "1.0.11".equals(prev) || "1.0.12".equals(prev)
+                    || "1.0.13".equals(prev);
             if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
-                    && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)) {
+                    && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
+                    && !"1.0.13".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
@@ -697,6 +700,12 @@ final class Ajustes {
             boolean hidden = "1".equals(parts[3].trim());
             String title = parts[4].trim();
             String desc = parts.length >= 6 ? parts[5].trim() : "";
+            if (title.isEmpty() || title.contains("::") || title.startsWith("UnknownCategory") || title.startsWith("ACHIEVEMENT_NAME_")) {
+                continue;
+            }
+            if (desc.contains("::") || desc.startsWith("UnknownCategory") || desc.startsWith("ACHIEVEMENT_DESC_")) {
+                desc = "";
+            }
             list.add(new LogroInfo(unlocked, progress, target, hidden, title, desc));
         }
         return list;
@@ -742,7 +751,7 @@ final class Ajustes {
     static void setTurboKey(Context c, int v) { putInt(c, K_TURBO_KEY, Math.max(0, Math.min(TURBO_KEY_ES.length - 1, v))); }
 
     // Auto-backup al salir / pausar
-    static boolean autoBackup(Context c) { return prefs(c).getBoolean(K_AUTO_BACKUP, true); }
+    static boolean autoBackup(Context c) { return prefs(c).getBoolean(K_AUTO_BACKUP, false); }
     static void setAutoBackup(Context c, boolean v) { putBool(c, K_AUTO_BACKUP, v); }
     static String fechaAutoBackup(Context c) {
         File f = archivoAutoBackup(c);
@@ -951,7 +960,7 @@ final class Ajustes {
     static void restablecerSistema(Context c) {
         prefs(c).edit()
                 .putInt(K_LANGUAGE, 0)
-                .putBoolean(K_AUTO_BACKUP, true)
+                .putBoolean(K_AUTO_BACKUP, false)
                 .putBoolean(K_SAFE_MODE, false)
                 .apply();
         sincronizarIni(c);

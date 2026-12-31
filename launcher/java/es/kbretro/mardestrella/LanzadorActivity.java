@@ -34,17 +34,17 @@ import android.widget.TextView;
 /** Lanzador principal de Mardestrella (patrón visual y navegación de País Coronario). */
 public class LanzadorActivity extends Activity {
     private static final String[] ICONOS = {
-            "icono_jugar", "icono_importar", "icono_opciones", "icono_graficos", "icono_backup", "icono_salir"
+            "icono_jugar", "icono_importar", "icono_opciones", "icono_graficos", "icono_logros", "icono_backup", "icono_salir"
     };
     private static final String[] NOMBRES = {
-            "Jugar", "Inicio rápido", "Opciones", "Imagen", "Backup", "Salir"
+            "Jugar", "Inicio rápido", "Opciones", "Imagen", "Logros", "Backup", "Salir"
     };
 
     private FrameLayout raiz;
     private FrameLayout overlayIntro;
     private FrameLayout overlaySalir;
     private Button btnSalirNo, btnSalirSi;
-    private TextView estado, ayuda, avisoLanzador, btnLogros, txtSalirTitulo, txtSalirMsg, txtSalirAyuda;
+    private TextView estado, ayuda, avisoLanzador, txtSalirTitulo, txtSalirMsg, txtSalirAyuda;
     private final ImageButton[] botones = new ImageButton[ICONOS.length];
     private final Estilo.MarcoIconoLanzadorDrawable[] marcos = new Estilo.MarcoIconoLanzadorDrawable[ICONOS.length];
     private int ultimo = 0;
@@ -190,9 +190,9 @@ public class LanzadorActivity extends Activity {
         filaIconos.setClipToPadding(false);
 
         int lado = es11 ? Estilo.dp(this, 48) : (esCuad ? Estilo.dp(this, 54) : Estilo.dp(this, 62));
-        lado = Math.min(lado, Math.round(dm.widthPixels * 0.90f / ICONOS.length) - Estilo.dp(this, es11 ? 8 : 14));
+        lado = Math.min(lado, Math.round(dm.widthPixels * 0.90f / ICONOS.length) - Estilo.dp(this, es11 ? 6 : 10));
         int padIc = Math.max(Estilo.dp(this, 6), lado / 5);
-        int margen = es11 ? Estilo.dp(this, 4) : (esCuad ? Estilo.dp(this, 7) : Estilo.dp(this, 10));
+        int margen = es11 ? Estilo.dp(this, 3) : (esCuad ? Estilo.dp(this, 5) : Estilo.dp(this, 8));
 
         for (int i = 0; i < ICONOS.length; i++) {
             final int idx = i;
@@ -240,19 +240,6 @@ public class LanzadorActivity extends Activity {
         FrameLayout.LayoutParams lpb = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lpb.bottomMargin = esCuad ? Estilo.dp(this, 18) : Estilo.dp(this, 20);
         raiz.addView(bloque, lpb);
-
-        // Insignia clicable de Logros arriba a la izquierda
-        btnLogros = Estilo.texto(this, "🏆  " + Idioma.t(this, "Logros"), 11, Estilo.AMBAR, true);
-        btnLogros.setGravity(Gravity.CENTER);
-        btnLogros.setBackground(Estilo.redondeado(Color.argb(175, 12, 19, 38), Estilo.dp(this, 10), Color.argb(190, 242, 193, 90), Estilo.dp(this, 1)));
-        btnLogros.setPadding(Estilo.dp(this, 10), Estilo.dp(this, 4), Estilo.dp(this, 10), Estilo.dp(this, 4));
-        btnLogros.setFocusable(false);
-        btnLogros.setOnClickListener(v -> startActivity(new Intent(this, OpcionesActivity.class)
-                .putExtra(OpcionesActivity.SECCION, OpcionesActivity.SEC_LOGROS)));
-        FrameLayout.LayoutParams lpLogros = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        lpLogros.topMargin = Estilo.dp(this, 10);
-        lpLogros.leftMargin = Estilo.dp(this, 14);
-        raiz.addView(btnLogros, lpLogros);
 
         // Etiqueta discreta de versión arriba a la derecha
         TextView badge = Estilo.texto(this, "MARDESTRELLA v" + Ajustes.VERSION, 11, Color.argb(190, 244, 241, 232), true);
@@ -345,12 +332,6 @@ public class LanzadorActivity extends Activity {
         }
         actualizarSeleccion();
         if (ayuda != null) ayuda.setText(Ajustes.ayudaLanzador(this));
-        if (btnLogros != null) {
-            String sum = Ajustes.resumenLogrosCorto(this);
-            btnLogros.setText(sum.isEmpty()
-                    ? ("🏆  " + Idioma.t(this, "Logros"))
-                    : ("🏆  " + sum + "  " + Idioma.t(this, "Logros")));
-        }
         if (txtSalirTitulo != null) txtSalirTitulo.setText(Idioma.t(this, "¿Quieres salir?"));
         if (txtSalirMsg != null) txtSalirMsg.setText(Idioma.t(this, "Se cerrará el lanzador de Mardestrella."));
         if (btnSalirNo != null) btnSalirNo.setText(Idioma.t(this, "No"));
@@ -375,6 +356,11 @@ public class LanzadorActivity extends Activity {
                 } else {
                     estado.setText(Idioma.t(this, "Inicio rápido (sin partidas)"));
                 }
+            } else if (ultimo == 4) {
+                String sum = Ajustes.resumenLogrosCorto(this);
+                estado.setText(sum.isEmpty()
+                        ? Idioma.t(this, "Logros")
+                        : (Idioma.t(this, "Logros") + "  ·  " + sum));
             } else {
                 estado.setText(Idioma.t(this, NOMBRES[ultimo]));
             }
@@ -410,7 +396,11 @@ public class LanzadorActivity extends Activity {
                 startActivity(new Intent(this, OpcionesActivity.class)
                         .putExtra(OpcionesActivity.SECCION, OpcionesActivity.SEC_IMAGEN));
                 break;
-            case 4: // Backup
+            case 4: // Logros
+                startActivity(new Intent(this, OpcionesActivity.class)
+                        .putExtra(OpcionesActivity.SECCION, OpcionesActivity.SEC_LOGROS));
+                break;
+            case 5: // Backup
                 startActivity(new Intent(this, BackupActivity.class));
                 break;
             default: // Salir
