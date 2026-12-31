@@ -121,7 +121,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.5 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.6 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -189,6 +189,8 @@ void InstallCrashHandlerSignals() {
 int (*fnScreenGetWidth)() = nullptr;
 int (*fnScreenGetHeight)() = nullptr;
 void (*fnScreenGetSafeAreaInjected)(Rect* out) = nullptr;
+bool (*fnCameraIsOrtho)(void* cam) = nullptr;
+void (*fnCameraSetOrthoSize)(void* cam, float value) = nullptr;
 int (*fnAppGetTargetFps)() = nullptr;
 void (*fnAppSetTargetFps)(int fps) = nullptr;
 void* (*fnComponentGetTransform)(void* comp) = nullptr;
@@ -207,6 +209,8 @@ void (*fnUrpSetMsaa)(void* self, int count, const void* method) = nullptr;
 // Resolved IL2CPP classes & field offsets
 il2cpp::Class* g_clsCutsceneBars = nullptr;
 
+std::size_t g_offGameResCam = 0;
+bool g_hasGameResCam = false;
 std::size_t g_offGameResPpc = 0;
 bool g_hasGameResPpc = false;
 std::atomic<void*> g_gamePpc{nullptr};
@@ -300,28 +304,15 @@ inline float TargetAspect(Vec2Int screen) {
     }
 }
 
-inline Vec2Int ComputeUiSize(Vec2Int /*screen*/) {
-    const float aspect = TargetAspect(CurrentScreen());
-    if (std::fabs(aspect - (4.0f / 3.0f)) < 0.01f) {
-        return {640, 480};
-    }
-    if (aspect >= kGameAspect) {
-        return {RoundToEven(kGameH * aspect), 360};
-    }
-    return {640, RoundToEven(kGameW / aspect)};
-}
-
-inline Vec2Int ComputeGameSize(Vec2Int screen) {
+inline Vec2Int ComputeUiSize(Vec2Int screen) {
     const float aspect = TargetAspect(screen);
-    const float zoom = config::ZoomFactor();
     Vec2Int out;
     if (std::fabs(aspect - (4.0f / 3.0f)) < 0.01f) {
-        // Exact 4:3 pairs: 640x480 (75%), 576x432 (83%), 528x396 (91%), 480x360 (100%), 432x324 (111%), 384x288 (125%)
-        const int unit = std::max(16, static_cast<int>(std::lround((kGameH / zoom) / 6.0f)));
-        out = {unit * 8, unit * 6};
+        out = {640, 480};
+    } else if (aspect >= kGameAspect) {
+        out = {RoundToEven(kGameH * aspect), 360};
     } else {
-        const int h = RoundToEven(kGameH / zoom);
-        out = {RoundToEven(static_cast<float>(h) * aspect), h};
+        out = {640, RoundToEven(kGameW / aspect)};
     }
     g_lastFittedW.store(out.x, std::memory_order_relaxed);
     g_lastFittedH.store(out.y, std::memory_order_relaxed);
@@ -415,14 +406,22 @@ void HookGameSetResolution(void* self, Vec2Int res, const void* method) {
         }
     }
     const Vec2Int sc = CurrentScreen();
-    Vec2Int gameRes = sc.IsValid() ? ComputeGameSize(sc) : res;
+    // Keep offscreen RT locked 1:1 to UI resolution (640x480 on 4:3, 640x360 on 16:9) so stacked UI bitmap fonts never drop pixels.
+    const Vec2Int rtRes = sc.IsValid() ? ComputeUiSize(sc) : res;
     if (self && g_hasGameResPpc && g_hasPpcStretch) {
         void* ppc = FieldAt<void*>(self, g_offGameResPpc);
         if (IsUnityObjectAlive(ppc)) {
             FieldAt<uint8_t>(ppc, g_offPpcStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
         }
     }
-    origGameSetResolution(self, gameRes, method);
+    origGameSetResolution(self, rtRes, method);
+
+    // Apply camera zoom exclusively to orthographicSize (PixelPerfectCamera never overwrites it).
+    void* cam = (self && g_hasGameResCam) ? FieldAt<void*>(self, g_offGameResCam) : nullptr;
+    if (IsUnityObjectAlive(cam) && fnCameraIsOrtho && fnCameraSetOrthoSize && fnCameraIsOrtho(cam)) {
+        const float targetOrtho = (kGameH / config::ZoomFactor()) / 48.0f;
+        fnCameraSetOrthoSize(cam, targetOrtho);
+    }
 }
 
 void InstallRemainingHooksOnMainThread();
@@ -469,7 +468,7 @@ void FitPixelPerfectCamera(void* ppc) {
     if (gamePpc != nullptr && ppc != gamePpc) return;
     const Vec2Int sc = CurrentScreen();
     if (!sc.IsValid()) return;
-    const Vec2Int fitted = ComputeGameSize(sc);
+    const Vec2Int fitted = ComputeUiSize(sc);
     int32_t& refX = FieldAt<int32_t>(ppc, g_offPpcRefX);
     int32_t& refY = FieldAt<int32_t>(ppc, g_offPpcRefY);
     if (refX != fitted.x || refY != fitted.y) {
@@ -612,6 +611,8 @@ void ResolveUnityIcalls() {
     fnScreenGetWidth = reinterpret_cast<decltype(fnScreenGetWidth)>(icall("UnityEngine.Screen::get_width"));
     fnScreenGetHeight = reinterpret_cast<decltype(fnScreenGetHeight)>(icall("UnityEngine.Screen::get_height"));
     fnScreenGetSafeAreaInjected = reinterpret_cast<decltype(fnScreenGetSafeAreaInjected)>(icall("UnityEngine.Screen::get_safeArea_Injected"));
+    fnCameraIsOrtho = reinterpret_cast<decltype(fnCameraIsOrtho)>(icall("UnityEngine.Camera::get_orthographic"));
+    fnCameraSetOrthoSize = reinterpret_cast<decltype(fnCameraSetOrthoSize)>(icall("UnityEngine.Camera::set_orthographicSize"));
     fnAppGetTargetFps = reinterpret_cast<decltype(fnAppGetTargetFps)>(icall("UnityEngine.Application::get_targetFrameRate"));
     fnAppSetTargetFps = reinterpret_cast<decltype(fnAppSetTargetFps)>(icall("UnityEngine.Application::set_targetFrameRate"));
     fnComponentGetTransform = reinterpret_cast<decltype(fnComponentGetTransform)>(icall("UnityEngine.Component::get_transform"));
@@ -640,8 +641,9 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "Process", 0), HookResCtrlProcess, &origResCtrlProcess, "ResolutionController.Process");
     }
 
-    // 2b. GameResolutionController (decouples world camera zoom from UI resolution)
+    // 2b. GameResolutionController (keeps RT 1:1 with UI while zooming cam.orthographicSize)
     if (auto* cls = il2cpp::FindClass("", "GameResolutionController")) {
+        g_hasGameResCam = il2cpp::FindFieldOffset(cls, "cam", g_offGameResCam);
         g_hasGameResPpc = il2cpp::FindFieldOffset(cls, "pixelPerfectCamera", g_offGameResPpc);
         HookFn(il2cpp::FindMethodPtr(cls, "SetResolution", 1), HookGameSetResolution, &origGameSetResolution, "GameResolutionController.SetResolution");
     }

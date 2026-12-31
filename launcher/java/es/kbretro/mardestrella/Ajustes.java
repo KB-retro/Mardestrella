@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.5";
+    static final String VERSION = "1.0.6";
 
     // Claves
     private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
@@ -179,18 +179,20 @@ final class Ajustes {
     static void migrarVersion(Context c) {
         String prev = prefs(c).getString(K_LAST_VERSION, "");
         if (!VERSION.equals(prev)) {
-            prefs(c).edit()
+            SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
-                    .putBoolean(K_SAFE_MODE, false)
-                    .putInt(K_FOV_IDX, 3)
-                    .putBoolean(K_STRETCH, true)
-                    .putInt(K_UPSCALER, 0)
-                    .putInt(K_VISUAL_FILTER, 0)
-                    .putInt(K_SHARPNESS, 1)
-                    .putBoolean(K_CRT, false)
-                    .putBoolean(K_DITHER, false)
-                    .putInt(K_RES_SCALE, 2)
-                    .apply();
+                    .putBoolean(K_SAFE_MODE, false);
+            if (!"1.0.5".equals(prev)) {
+                ed.putInt(K_FOV_IDX, 3)
+                        .putBoolean(K_STRETCH, true)
+                        .putInt(K_UPSCALER, 0)
+                        .putInt(K_VISUAL_FILTER, 0)
+                        .putInt(K_SHARPNESS, 1)
+                        .putBoolean(K_CRT, false)
+                        .putBoolean(K_DITHER, false)
+                        .putInt(K_RES_SCALE, 2);
+            }
+            ed.apply();
             limpiarUltimoError(c);
             limpiarTrace(c);
             sincronizarIni(c);
@@ -390,33 +392,24 @@ final class Ajustes {
         }
     }
 
-    /** Altura vertical exacta del juego (coincide con ComputeGameSize en C++) para alinear filtros pixel-art. */
+    /** Altura vertical exacta del offscreen RT (1:1 con la UI) para alinear filtros pixel-art sin moiré. */
     static int gameRefHeight(Context c) {
         android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
         int sw = Math.max(dm.widthPixels, dm.heightPixels);
         int sh = Math.min(dm.widthPixels, dm.heightPixels);
         float aspect = targetAspect(c, sw, sh);
-        float zoom = fovX100(c) / 100f;
         if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
-            int unit = Math.max(16, Math.round((360f / zoom) / 6f));
-            return unit * 6;
+            return 480;
         }
-        return roundToEven(360f / zoom);
+        if (aspect >= (640f / 360f)) {
+            return 360;
+        }
+        return roundToEven(640f / aspect);
     }
 
-    /** Calcula las resoluciones de referencia independientes de juego y UI según aspecto y zoom. */
+    /** Calcula la resolución del offscreen RT (1:1 con UI) y el porcentaje de zoom de cámara. */
     static String resumenResolucion(Context c, int screenW, int screenH) {
         float aspect = targetAspect(c, screenW, screenH);
-        float zoom = fovX100(c) / 100f;
-        int gw, gh;
-        if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
-            int unit = Math.max(16, Math.round((360f / zoom) / 6f));
-            gw = unit * 8;
-            gh = unit * 6;
-        } else {
-            gh = roundToEven(360f / zoom);
-            gw = roundToEven(gh * aspect);
-        }
         int uw, uh;
         if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
             uw = 640;
@@ -428,6 +421,6 @@ final class Ajustes {
             uw = 640;
             uh = roundToEven(640f / aspect);
         }
-        return screenW + "×" + screenH + " → Juego " + gw + "×" + gh + " · UI " + uw + "×" + uh;
+        return screenW + "×" + screenH + " → RT " + uw + "×" + uh + " · Zoom " + fovX100(c) + "%";
     }
 }
