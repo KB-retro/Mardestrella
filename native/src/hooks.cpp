@@ -52,9 +52,24 @@ std::atomic<int> g_lastFittedW{640};
 std::atomic<int> g_lastFittedH{360};
 std::mutex g_stateMutex;
 
-// Native crash handler storage (async-signal-safe)
+// Native crash handler & trace storage (async-signal-safe)
 char g_crashLogPath[512] = {};
-std::atomic<bool> g_crashHandlerInstalled{false};
+char g_traceLogPath[512] = {};
+struct sigaction g_prevSigSegv{};
+struct sigaction g_prevSigBus{};
+struct sigaction g_prevSigIll{};
+struct sigaction g_prevSigAbrt{};
+
+void AppendNativeTrace(const char* msg) {
+    if (g_traceLogPath[0] == '\0' || !msg) return;
+    const int fd = open(g_traceLogPath, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        (void)write(fd, msg, std::strlen(msg));
+        (void)write(fd, "\n", 1);
+        (void)fsync(fd);
+        close(fd);
+    }
+}
 
 void SafeAppendStr(char* dst, std::size_t cap, std::size_t& pos, const char* s) {
     if (!s) return;
@@ -107,7 +122,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.2 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.3 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -144,11 +159,31 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         const int fd = open(g_crashLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) {
             (void)write(fd, buf, pos);
+            (void)fsync(fd);
             close(fd);
         }
     }
+    AppendNativeTrace("native: CRASH SIGNAL HANDLER FIRED");
     signal(sig, SIG_DFL);
     raise(sig);
+}
+
+void InstallCrashHandlerSignals() {
+    struct sigaction sa{};
+    sa.sa_sigaction = CrashSignalHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+
+    auto installOne = [&](int sig, struct sigaction* saved) {
+        struct sigaction prev{};
+        if (sigaction(sig, &sa, &prev) == 0 && prev.sa_sigaction != CrashSignalHandler && saved) {
+            *saved = prev;
+        }
+    };
+    installOne(SIGSEGV, &g_prevSigSegv);
+    installOne(SIGBUS, &g_prevSigBus);
+    installOne(SIGILL, &g_prevSigIll);
+    installOne(SIGABRT, &g_prevSigAbrt);
 }
 
 // Resolved Unity icalls
@@ -748,6 +783,7 @@ void InstallRemainingHooksOnMainThread() {
     }
 
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());
+    AppendNativeTrace("native: main hooks installed");
 }
 
 void InstallBootstrapHook() {
@@ -756,14 +792,19 @@ void InstallBootstrapHook() {
         g_hasMobilePrevRes = il2cpp::FindFieldOffset(cls, "prevScreenResolution", g_offMobilePrevRes);
         g_hasMobileMinAR = il2cpp::FindFieldOffset(cls, "minReferenceAspectRatio", g_offMobileMinAR);
         g_hasMobileMaxAR = il2cpp::FindFieldOffset(cls, "maxReferenceAspectRatio", g_offMobileMaxAR);
+        AppendNativeTrace("native: installing LateUpdate hook");
         if (!HookFn(il2cpp::FindMethodPtr(cls, "LateUpdate", 0), HookMobileLateUpdate, &origMobileLateUpdate, "MobileResolutionManager.LateUpdate")) {
             g_hooksInstalled.store(false);
+            AppendNativeTrace("native: LateUpdate hook FAILED");
+        } else {
+            AppendNativeTrace("native: LateUpdate hooked");
         }
     }
 }
 
 void* InitThread(void*) {
     LOGI("Mardestrella init thread started");
+    AppendNativeTrace("native: InitThread started");
 
     void* handle = nullptr;
     for (int i = 0; i < 600 && !handle; ++i) {
@@ -772,13 +813,19 @@ void* InitThread(void*) {
     }
     if (!handle) {
         LOGE("Timed out waiting for libil2cpp.so");
+        AppendNativeTrace("native: libil2cpp.so timeout");
         return nullptr;
     }
+    AppendNativeTrace("native: libil2cpp.so loaded");
+    // Re-install signal handlers after libunity.so/libcrashlytics-handler.so load
+    InstallCrashHandlerSignals();
 
     if (!il2cpp::Load(handle)) {
         LOGE("Failed to resolve il2cpp_* exports");
+        AppendNativeTrace("native: il2cpp exports FAILED");
         return nullptr;
     }
+    AppendNativeTrace("native: il2cpp exports loaded");
 
     il2cpp::Domain* domain = nullptr;
     for (int i = 0; i < 600; ++i) {
@@ -788,8 +835,33 @@ void* InitThread(void*) {
     }
     if (!domain) {
         LOGE("IL2CPP domain not initialized");
+        AppendNativeTrace("native: domain timeout");
         return nullptr;
     }
+
+    // Critical fix for libil2cpp.so+0x2121430 (fault=0x135, il2cpp_defaults.thread_class == NULL):
+    // Wait until il2cpp_init() has loaded assemblies AND Unity has registered internal calls
+    // before calling il2cpp_thread_attach(domain).
+    bool runtimeReady = false;
+    for (int i = 0; i < 600; ++i) {
+        std::size_t asmCount = 0;
+        const il2cpp::Assembly** asms = il2cpp::g.domain_get_assemblies(domain, &asmCount);
+        void* screenW = il2cpp::g.resolve_icall("UnityEngine.Screen::get_width");
+        if (asms && asmCount > 0 && screenW != nullptr) {
+            runtimeReady = true;
+            break;
+        }
+        usleep(50000);
+    }
+    if (!runtimeReady) {
+        LOGE("Timed out waiting for IL2CPP assemblies / Unity icalls");
+        AppendNativeTrace("native: runtime ready timeout");
+        return nullptr;
+    }
+
+    usleep(1000000);
+    InstallCrashHandlerSignals();
+    AppendNativeTrace("native: il2cpp ready, attaching thread");
 
     void* il2cppThread = il2cpp::g.thread_attach(domain);
     // Resolve icalls (retry briefly while Unity finishes registering internal calls)
@@ -812,6 +884,7 @@ void* InitThread(void*) {
         InstallBootstrapHook();
     } else {
         LOGE("Timed out waiting for MobileResolutionManager class");
+        AppendNativeTrace("native: MobileResolutionManager timeout");
     }
 
     if (il2cppThread && il2cpp::g.thread_detach) {
@@ -825,22 +898,19 @@ void* InitThread(void*) {
 
 namespace hooks {
 
-void InstallCrashHandler(const std::string& logPath) {
-    if (logPath.empty()) return;
-    const std::size_t n = std::min(logPath.size(), sizeof(g_crashLogPath) - 1);
-    std::memcpy(g_crashLogPath, logPath.data(), n);
-    g_crashLogPath[n] = '\0';
-
-    if (g_crashHandlerInstalled.exchange(true)) return;
-    struct sigaction sa{};
-    sa.sa_sigaction = CrashSignalHandler;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
-    sigaction(SIGSEGV, &sa, nullptr);
-    sigaction(SIGBUS, &sa, nullptr);
-    sigaction(SIGILL, &sa, nullptr);
-    sigaction(SIGABRT, &sa, nullptr);
-    LOGI("Native crash handler installed -> %s", g_crashLogPath);
+void InstallCrashHandler(const std::string& logPath, const std::string& tracePath) {
+    if (!logPath.empty()) {
+        const std::size_t n = std::min(logPath.size(), sizeof(g_crashLogPath) - 1);
+        std::memcpy(g_crashLogPath, logPath.data(), n);
+        g_crashLogPath[n] = '\0';
+    }
+    if (!tracePath.empty()) {
+        const std::size_t m = std::min(tracePath.size(), sizeof(g_traceLogPath) - 1);
+        std::memcpy(g_traceLogPath, tracePath.data(), m);
+        g_traceLogPath[m] = '\0';
+    }
+    InstallCrashHandlerSignals();
+    LOGI("Native crash handler installed -> %s (trace -> %s)", g_crashLogPath, g_traceLogPath);
 }
 
 void Start() {

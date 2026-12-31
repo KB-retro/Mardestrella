@@ -203,9 +203,14 @@ public class OpcionesActivity extends Activity {
             case SEC_JUEGO: {
                 botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> {
                     Ajustes.limpiarUltimoError(c);
+                    Ajustes.iniciarTrace(c, "00: Opciones -> startActivity(JuegoActivity)");
                     MusicaLanzador.parar();
                     startActivity(new Intent(this, JuegoActivity.class));
                     finish();
+                });
+                fila(Idioma.t(c, "Modo seguro (sin hooks)"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.safeMode(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setSafeMode(c, v == 1); }
                 });
                 botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
                         () -> startActivity(new Intent(this, BackupActivity.class)));

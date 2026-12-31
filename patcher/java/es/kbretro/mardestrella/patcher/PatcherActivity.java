@@ -54,6 +54,7 @@ import java.util.Locale;
 
 /** App parcheadora BYO de Mardestrella (parchea Sea of Stars directamente en Android, sin PC). */
 public class PatcherActivity extends Activity {
+    private static final String VERSION = "1.0.3";
     private static final String TARGET_PKG = "com.playdigious.seaofstars";
     private static final String PAYLOAD_DIR = "payload/";
     private static final int REQ_PICK_APK = 7001;
@@ -81,7 +82,21 @@ public class PatcherActivity extends Activity {
     }
 
     private File archivoPatched() {
-        return new File(carpetaPatched(), "Mardestrella-SeaOfStars.apk");
+        return new File(carpetaPatched(), "Mardestrella-SeaOfStars-v" + VERSION + ".apk");
+    }
+
+    private void limpiarCachesViejas() {
+        try {
+            File current = archivoPatched();
+            File[] files = carpetaPatched().listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                String n = f.getName();
+                if (n.startsWith("Mardestrella-SeaOfStars") && n.endsWith(".apk") && !n.equals(current.getName())) {
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private File archivoTempAligned() {
@@ -125,6 +140,7 @@ public class PatcherActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        limpiarCachesViejas();
 
         FrameLayout raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Color.rgb(10, 15, 30));
@@ -171,7 +187,7 @@ public class PatcherActivity extends Activity {
             header.addView(iv, lip);
         }
 
-        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v1.0.2", 17.5f, GOLD, true);
+        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v" + VERSION, 17.5f, GOLD, true);
         h1.setShadowLayer(6, 0, 1, Color.BLACK);
         header.addView(h1, new LinearLayout.LayoutParams(-1, -2));
 
@@ -507,7 +523,7 @@ public class PatcherActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/vnd.android.package-archive");
-        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v1.0.2.apk");
+        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v" + VERSION + ".apk");
         startActivityForResult(i, REQ_EXPORT_APK);
     }
 

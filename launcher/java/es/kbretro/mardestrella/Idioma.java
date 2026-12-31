@@ -48,7 +48,10 @@ final class Idioma {
 
         // Errores / diagnóstico
         EN.put("⚠ Ver último error", "⚠ View last error");
+        EN.put("⚠ Ver diagnóstico", "⚠ View diagnostics");
         EN.put("Último error detectado", "Last detected error");
+        EN.put("Diagnóstico del último arranque", "Last launch diagnostics");
+        EN.put("🛡 Modo seguro", "🛡 Safe mode");
         EN.put("Modo seguro (sin hooks)", "Safe mode (no hooks)");
         EN.put("Modo seguro activo (sin hooks nativos)", "Safe mode active (native hooks disabled)");
 

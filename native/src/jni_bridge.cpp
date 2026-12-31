@@ -8,7 +8,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 
 namespace hooks {
-void InstallCrashHandler(const std::string& logPath);
+void InstallCrashHandler(const std::string& logPath, const std::string& tracePath);
 void Start();
 std::string Status();
 }
@@ -30,7 +30,7 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeInit(JNIEnv* env, jclass, 
             env->ReleaseStringUTFChars(jConfigPath, utf);
         }
     }
-    hooks::InstallCrashHandler(config::ErrorLogPath());
+    hooks::InstallCrashHandler(config::ErrorLogPath(), config::TraceLogPath());
     hooks::Start();
 }
 

@@ -55,7 +55,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private int seccionMenu = 0;
     private int filaIndice = 0;
     private boolean menuAbierto = false;
-    private boolean crashHandlerRegistrado = false;
+    private boolean bridgeIniciado = false;
+    private Thread.UncaughtExceptionHandler handlerPropio = null;
     private long ultimoAccionMs = 0L;
     private long ultimoStickMs = 0L;
 
@@ -82,6 +83,16 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     };
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable iniciarBridgeDiferido = () -> {
+        if (bridgeIniciado || isFinishing() || isDestroyed() || Ajustes.safeMode(this)) return;
+        bridgeIniciado = true;
+        Ajustes.anotarTrace(this, "11: MardestrellaBridge.init (delayed)");
+        try {
+            MardestrellaBridge.init(this);
+        } catch (Throwable t) {
+            registrarError("MardestrellaBridge.init", t);
+        }
+    };
     private final Runnable ocultarAviso = () -> {
         if (avisoMenu != null) {
             avisoMenu.animate().alpha(0f).setDuration(200)
@@ -96,13 +107,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     private void instalarCrashHandlerJava() {
-        if (crashHandlerRegistrado) return;
-        crashHandlerRegistrado = true;
-        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+        final Thread.UncaughtExceptionHandler cur = Thread.getDefaultUncaughtExceptionHandler();
+        if (handlerPropio != null && cur == handlerPropio) return;
+        final Thread.UncaughtExceptionHandler prev = cur;
+        handlerPropio = (thread, throwable) -> {
             registrarError("uncaught:" + (thread != null ? thread.getName() : "?"), throwable);
+            Ajustes.anotarTrace(this, "JAVA_UNCAUGHT: " + (throwable != null ? throwable.getClass().getSimpleName() : "?"));
             if (prev != null) prev.uncaughtException(thread, throwable);
-        });
+        };
+        Thread.setDefaultUncaughtExceptionHandler(handlerPropio);
     }
 
     private void registrarError(String stage, Throwable t) {
@@ -115,6 +128,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             pw.flush();
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 fos.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+                fos.getFD().sync();
             }
         } catch (Throwable ignored) {}
     }
@@ -151,6 +166,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
         Button back = Estilo.boton(this, Idioma.t(this, "⌂  Volver al Launcher"), true);
         back.setOnClickListener(v -> {
+            Ajustes.anotarTrace(this, "CLEAN_EXIT: error screen back");
             Intent i = new Intent(this, LanzadorActivity.class);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             i.putExtra("desde_juego", true);
@@ -165,16 +181,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     @Override protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        Ajustes.anotarTrace(this, "01: JuegoActivity.onCreate enter safeMode=" + Ajustes.safeMode(this));
         instalarCrashHandlerJava();
-
         Ajustes.sincronizarIni(this);
-        if (!Ajustes.safeMode(this)) {
-            try {
-                MardestrellaBridge.init(this);
-            } catch (Throwable t) {
-                registrarError("MardestrellaBridge.init", t);
-            }
-        }
 
         try {
             Intent intent = getIntent();
@@ -182,9 +191,14 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 String cmdLine = updateUnityCommandLineArguments(intent.getStringExtra("unity"));
                 intent.putExtra("unity", cmdLine);
             }
+            Ajustes.anotarTrace(this, "02: before new UnityPlayer");
             mUnityPlayer = new UnityPlayer(this, this);
+            Ajustes.anotarTrace(this, "03: after new UnityPlayer");
+            // UnityPlayer.<clinit> instala com.unity3d.player.g0 como handler; re-encadenamos el nuestro encima
+            instalarCrashHandlerJava();
             setContentView(mUnityPlayer);
             mUnityPlayer.requestFocus();
+            Ajustes.anotarTrace(this, "04: after setContentView + requestFocus");
         } catch (Throwable t) {
             mostrarPantallaError("UnityPlayer.<init>", t);
             return;
@@ -194,16 +208,19 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             Estilo.pantallaCompleta(this);
             construirOverlays();
             actualizarHudAuxiliar();
+            Ajustes.anotarTrace(this, "05: after construirOverlays");
         } catch (Throwable t) {
             registrarError("construirOverlays", t);
         }
     }
 
     @Override public void onUnityPlayerUnloaded() {
+        Ajustes.anotarTrace(this, "EVENT: onUnityPlayerUnloaded");
         moveTaskToBack(true);
     }
 
     @Override public void onUnityPlayerQuitted() {
+        Ajustes.anotarTrace(this, "EVENT: onUnityPlayerQuitted");
         finish();
     }
 
@@ -218,6 +235,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     @Override protected void onDestroy() {
         fpsLoopActivo = false;
+        uiHandler.removeCallbacks(iniciarBridgeDiferido);
         if (filtroOverlay != null) filtroOverlay.detener();
         try {
             if (mUnityPlayer != null) mUnityPlayer.destroy();
@@ -238,8 +256,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     @Override protected void onStart() {
         super.onStart();
+        Ajustes.anotarTrace(this, "06: onStart enter");
         try {
             if (mUnityPlayer != null) mUnityPlayer.onStart();
+            Ajustes.anotarTrace(this, "07: onStart done");
         } catch (Throwable t) {
             registrarError("onStart", t);
         }
@@ -258,13 +278,19 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     @Override protected void onResume() {
         super.onResume();
+        Ajustes.anotarTrace(this, "08: onResume enter");
         try {
             Estilo.pantallaCompleta(this);
             if (mUnityPlayer != null) mUnityPlayer.onResume();
-            if (!Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
+            if (bridgeIniciado && !Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
             if (menuAbierto && mUnityPlayer != null) {
                 mUnityPlayer.pause();
+            }
+            Ajustes.anotarTrace(this, "09: onResume done");
+            if (!bridgeIniciado && !Ajustes.safeMode(this)) {
+                uiHandler.removeCallbacks(iniciarBridgeDiferido);
+                uiHandler.postDelayed(iniciarBridgeDiferido, 2500L);
             }
         } catch (Throwable t) {
             registrarError("onResume", t);
@@ -303,7 +329,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         try {
-            if (hasFocus) Estilo.pantallaCompleta(this);
+            if (hasFocus) {
+                Estilo.pantallaCompleta(this);
+                Ajustes.anotarTrace(this, "10: onWindowFocusChanged(true)");
+            }
             if (mUnityPlayer != null) mUnityPlayer.windowFocusChanged(hasFocus);
         } catch (Throwable t) {
             registrarError("onWindowFocusChanged", t);
@@ -512,6 +541,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             case 0: // Juego
                 botonAccion(Idioma.t(c, "▶  Reanudar partida"), true, this::cerrarMenu);
                 botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), false, () -> {
+                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
                     if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
                     Intent i = new Intent(this, LanzadorActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -520,6 +550,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     finish();
                 });
                 botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
+                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
                     finishAffinity();
                     System.exit(0);
                 });

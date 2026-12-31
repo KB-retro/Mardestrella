@@ -244,8 +244,8 @@ public class LanzadorActivity extends Activity {
         lpBadge.rightMargin = Estilo.dp(this, 16);
         raiz.addView(badge, lpBadge);
 
-        // Píldora discreta de diagnóstico arriba a la izquierda (solo si la sesión anterior falló)
-        btnUltimoError = Estilo.texto(this, Idioma.t(this, "⚠ Ver último error"), 11.5f, Color.rgb(255, 230, 150), true);
+        // Píldora discreta de diagnóstico arriba a la izquierda (si la sesión anterior falló)
+        btnUltimoError = Estilo.texto(this, Idioma.t(this, "⚠ Ver diagnóstico"), 11.5f, Color.rgb(255, 230, 150), true);
         btnUltimoError.setBackground(Estilo.redondeado(Color.argb(215, 76, 22, 22), Estilo.dp(this, 8), Estilo.AMBAR, Estilo.dp(this, 1)));
         btnUltimoError.setPadding(Estilo.dp(this, 10), Estilo.dp(this, 5), Estilo.dp(this, 10), Estilo.dp(this, 5));
         btnUltimoError.setFocusable(true);
@@ -295,27 +295,35 @@ public class LanzadorActivity extends Activity {
 
     private void actualizarBotonError() {
         if (btnUltimoError == null) return;
-        String err = Ajustes.leerUltimoError(this);
-        btnUltimoError.setVisibility(err != null ? View.VISIBLE : View.GONE);
+        btnUltimoError.setVisibility(Ajustes.hayFalloPendiente(this) ? View.VISIBLE : View.GONE);
     }
 
     private void mostrarUltimoError() {
-        String err = Ajustes.leerUltimoError(this);
-        if (err == null) {
+        if (!Ajustes.hayFalloPendiente(this)) {
             actualizarBotonError();
             return;
         }
+        String diag = Ajustes.resumenDiagnostico(this);
         ScrollView sv = new ScrollView(this);
-        TextView tv = Estilo.texto(this, err, 11f, Estilo.TEXTO, false);
+        TextView tv = Estilo.texto(this, diag, 11f, Estilo.TEXTO, false);
         tv.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 12), Estilo.dp(this, 16), Estilo.dp(this, 12));
         tv.setTextIsSelectable(true);
         sv.addView(tv);
         AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(Idioma.t(this, "Último error detectado"))
+                .setTitle(Idioma.t(this, "Diagnóstico del último arranque"))
                 .setView(sv)
                 .setPositiveButton(Idioma.t(this, "Cerrar"), null)
+                .setNeutralButton(Idioma.t(this, "🛡 Modo seguro"), (d, w) -> {
+                    Ajustes.setSafeMode(this, true);
+                    Ajustes.limpiarUltimoError(this);
+                    Ajustes.iniciarTrace(this, "00: Lanzador (SafeMode) -> startActivity(JuegoActivity)");
+                    actualizarBotonError();
+                    MusicaLanzador.parar();
+                    startActivity(new Intent(this, JuegoActivity.class));
+                })
                 .setNegativeButton(Idioma.t(this, "Borrar aviso"), (d, w) -> {
                     Ajustes.limpiarUltimoError(this);
+                    Ajustes.limpiarTrace(this);
                     actualizarBotonError();
                 })
                 .create();
@@ -329,7 +337,7 @@ public class LanzadorActivity extends Activity {
         }
         if (estado != null) estado.setText(Idioma.t(this, NOMBRES[ultimo]));
         if (ayuda != null) ayuda.setText(Idioma.t(this, "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir"));
-        if (btnUltimoError != null) btnUltimoError.setText(Idioma.t(this, "⚠ Ver último error"));
+        if (btnUltimoError != null) btnUltimoError.setText(Idioma.t(this, "⚠ Ver diagnóstico"));
         if (txtSalirTitulo != null) txtSalirTitulo.setText(Idioma.t(this, "¿Quieres salir?"));
         if (txtSalirMsg != null) txtSalirMsg.setText(Idioma.t(this, "Se cerrará el lanzador de Mardestrella."));
         if (btnSalirNo != null) btnSalirNo.setText(Idioma.t(this, "No"));
@@ -352,6 +360,7 @@ public class LanzadorActivity extends Activity {
         switch (n) {
             case 0:
                 Ajustes.limpiarUltimoError(this);
+                Ajustes.iniciarTrace(this, "00: Lanzador -> startActivity(JuegoActivity)");
                 MusicaLanzador.parar();
                 startActivity(new Intent(this, JuegoActivity.class));
                 break;

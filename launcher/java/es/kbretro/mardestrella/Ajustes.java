@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.2";
+    static final String VERSION = "1.0.3";
 
     // Claves
     private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
@@ -97,9 +97,12 @@ final class Ajustes {
         return new File(carpetaDatos(c), "mardestrella_last_error.txt");
     }
 
-    static String leerUltimoError(Context c) {
-        File f = archivoError(c);
-        if (!f.isFile() || f.length() <= 0) return null;
+    static File archivoTrace(Context c) {
+        return new File(carpetaDatos(c), "mardestrella_trace.txt");
+    }
+
+    private static String leerArchivo(File f) {
+        if (f == null || !f.isFile() || f.length() <= 0) return null;
         try (FileInputStream fis = new FileInputStream(f)) {
             int max = (int) Math.min(f.length(), 16384L);
             byte[] buf = new byte[max];
@@ -116,11 +119,63 @@ final class Ajustes {
         }
     }
 
+    static String leerUltimoError(Context c) {
+        return leerArchivo(archivoError(c));
+    }
+
     static void limpiarUltimoError(Context c) {
         try {
             File f = archivoError(c);
             if (f.exists()) f.delete();
         } catch (Throwable ignored) {}
+    }
+
+    static void iniciarTrace(Context c, String msg) {
+        try (FileOutputStream fos = new FileOutputStream(archivoTrace(c), false)) {
+            fos.write((msg + "\n").getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            fos.getFD().sync();
+        } catch (Throwable ignored) {}
+    }
+
+    static void anotarTrace(Context c, String msg) {
+        try (FileOutputStream fos = new FileOutputStream(archivoTrace(c), true)) {
+            fos.write((msg + "\n").getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            fos.getFD().sync();
+        } catch (Throwable ignored) {}
+    }
+
+    static String leerTrace(Context c) {
+        return leerArchivo(archivoTrace(c));
+    }
+
+    static void limpiarTrace(Context c) {
+        try {
+            File f = archivoTrace(c);
+            if (f.exists()) f.delete();
+        } catch (Throwable ignored) {}
+    }
+
+    static boolean hayFalloPendiente(Context c) {
+        if (leerUltimoError(c) != null) return true;
+        String tr = leerTrace(c);
+        return tr != null && !tr.contains("CLEAN_EXIT");
+    }
+
+    static String resumenDiagnostico(Context c) {
+        String err = leerUltimoError(c);
+        String tr = leerTrace(c);
+        StringBuilder sb = new StringBuilder();
+        if (err != null) {
+            sb.append(err);
+        }
+        if (tr != null) {
+            if (sb.length() > 0) sb.append("\n\n--- Traza de arranque ---\n");
+            else sb.append("La sesión se cerró sin dejar excepción registrada.\n\n--- Traza de arranque ---\n");
+            sb.append(tr);
+        }
+        return sb.length() > 0 ? sb.toString() : "Sin errores registrados.";
     }
 
     static void sincronizarIni(Context c) {

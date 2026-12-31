@@ -50,6 +50,13 @@ inline std::string ErrorLogPath() {
     return g_iniPath.substr(0, slash + 1) + "mardestrella_last_error.txt";
 }
 
+inline std::string TraceLogPath() {
+    if (g_iniPath.empty()) return {};
+    const auto slash = g_iniPath.find_last_of('/');
+    if (slash == std::string::npos) return "mardestrella_trace.txt";
+    return g_iniPath.substr(0, slash + 1) + "mardestrella_trace.txt";
+}
+
 inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
                         bool ignoreSafeArea, bool pixelStretch, int targetFps, int touchMode,
                         int visualFilter, bool crtEnabled, bool ditherEnabled,
