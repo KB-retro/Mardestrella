@@ -246,6 +246,88 @@ public class OpcionesActivity extends Activity {
         });
     }
 
+    private void pintarTrucosOpciones() {
+        final Context c = this;
+        fila(Idioma.t(c, "Invencibilidad (Sin daño)"), Idioma.ta(c, "No", "Sí"), new Valor() {
+            public int leer() { return Ajustes.godMode(c) ? 1 : 0; }
+            public void poner(int v) { Ajustes.setGodMode(c, v == 1); }
+        });
+        fila(Idioma.t(c, "Multiplicador de daño"), Idioma.ta(c, Ajustes.DMG_MULT_ES), new Valor() {
+            public int leer() { return Ajustes.damageMult(c); }
+            public void poner(int v) { Ajustes.setDamageMult(c, v); }
+        });
+        fila(Idioma.t(c, "Multiplicador de EXP"), Idioma.ta(c, Ajustes.XP_MULT_ES), new Valor() {
+            public int leer() { return Ajustes.xpMult(c); }
+            public void poner(int v) { Ajustes.setXpMult(c, v); }
+        });
+        fila(Idioma.t(c, "Multiplicador de Oro"), Idioma.ta(c, Ajustes.GOLD_MULT_ES), new Valor() {
+            public int leer() { return Ajustes.goldMult(c); }
+            public void poner(int v) { Ajustes.setGoldMult(c, v); }
+        });
+        fila(Idioma.t(c, "MP infinito"), Idioma.ta(c, "No", "Sí"), new Valor() {
+            public int leer() { return Ajustes.infiniteMp(c) ? 1 : 0; }
+            public void poner(int v) { Ajustes.setInfiniteMp(c, v == 1); }
+        });
+        fila(Idioma.t(c, "Combo y Definitiva infinitos"), Idioma.ta(c, "No", "Sí"), new Valor() {
+            public int leer() { return Ajustes.infiniteComboUlt(c) ? 1 : 0; }
+            public void poner(int v) { Ajustes.setInfiniteComboUlt(c, v == 1); }
+        });
+        botonAccion(Idioma.t(c, "↺  Restablecer trucos y Turbo"), false, () ->
+                confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
+        botonAccion(Idioma.t(c, "↩  Volver"), false, () -> {
+            vistaJuego = 0;
+            filaIndice = 0;
+            mostrar();
+        });
+    }
+
+    private void pintarStatsOpciones(DisplayMetrics dm) {
+        final Context c = this;
+        java.util.Map<String, String> st = Ajustes.leerStatsGuardado(c);
+        Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
+        String zone = st.getOrDefault("zone", "");
+        String level = st.getOrDefault("level", "0");
+        String time = st.getOrDefault("playTime", "");
+        String saves = st.getOrDefault("saves", "0");
+        String deaths = st.getOrDefault("deaths", "0");
+        String ach = st.getOrDefault("achievements", "—");
+        String autoBak = Ajustes.fechaAutoBackup(c);
+
+        filaInfo(Idioma.t(c, "Zona actual"), zone.isEmpty() ? "—" : zone);
+        filaInfo(Idioma.t(c, "Nivel del grupo"), "0".equals(level) ? "—" : ("Nv." + level));
+        filaInfo(Idioma.t(c, "Tiempo jugado"), time.isEmpty() ? "—" : time);
+        filaInfo(Idioma.t(c, "Guardados / Derrotas"), saves + "  /  " + deaths);
+        filaInfo(Idioma.t(c, "Logros desbloqueados"), ach);
+        filaInfo(Idioma.t(c, "Consola detectada"), perfil.nombre);
+        filaInfo(Idioma.t(c, "Resolución / Turbo"),
+                Ajustes.resumenResolucion(c, Math.max(dm.widthPixels, dm.heightPixels), Math.min(dm.widthPixels, dm.heightPixels))
+                        + "  ·  " + Ajustes.TURBO_SHORT[Ajustes.turboMode(c)]);
+        filaInfo(Idioma.t(c, "Auto-backup"), autoBak.isEmpty() ? Idioma.t(c, "Sin copia") : autoBak);
+
+        botonAccion(Idioma.t(c, "↩  Volver"), true, () -> {
+            vistaJuego = 0;
+            filaIndice = 0;
+            mostrar();
+        });
+    }
+
+    private void filaInfo(String label, String valor) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Estilo.fila(this));
+        row.setMinimumHeight(Estilo.dp(this, 38));
+        row.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 8), Estilo.dp(this, 22), Estilo.dp(this, 8));
+        row.addView(Estilo.texto(this, label, 12.5f, Estilo.TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView tv = Estilo.texto(this, valor, 12.2f, Estilo.AMBAR, true);
+        tv.setGravity(Gravity.END);
+        row.addView(tv, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Estilo.dp(this, 3);
+        lp.bottomMargin = Estilo.dp(this, 3);
+        filas.addView(row, lp);
+    }
+
     private void mostrar() {
         actualizarBtnVolver();
         uiHandler.removeCallbacks(ocultarAviso);
@@ -288,6 +370,10 @@ public class OpcionesActivity extends Activity {
             case SEC_JUEGO: {
                 if (vistaJuego == 1) {
                     pintarSelectorCarga();
+                } else if (vistaJuego == 2) {
+                    pintarTrucosOpciones();
+                } else if (vistaJuego == 3) {
+                    pintarStatsOpciones(dm);
                 } else {
                     botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> lanzarJuego(-1));
                     botonAccion(Idioma.t(c, "⚡  Inicio rápido (última partida)"), false, () -> {
@@ -299,6 +385,20 @@ public class OpcionesActivity extends Activity {
                     });
                     botonAccion(Idioma.t(c, "📂  Cargar partida"), false, () -> {
                         vistaJuego = 1;
+                        filaIndice = 0;
+                        mostrar();
+                    });
+                    fila(Idioma.t(c, "Velocidad Turbo"), Idioma.ta(c, Ajustes.TURBO_ES), new Valor() {
+                        public int leer() { return Ajustes.turboMode(c); }
+                        public void poner(int v) { Ajustes.setTurboMode(c, v); }
+                    });
+                    botonAccion(Idioma.t(c, "★  Trucos y ayudas"), false, () -> {
+                        vistaJuego = 2;
+                        filaIndice = 0;
+                        mostrar();
+                    });
+                    botonAccion(Idioma.t(c, "🏆  Estadísticas y logros"), false, () -> {
+                        vistaJuego = 3;
                         filaIndice = 0;
                         mostrar();
                     });
@@ -314,6 +414,7 @@ public class OpcionesActivity extends Activity {
             }
 
             case SEC_SISTEMA: {
+                Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
                 fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
                     public int leer() { return Ajustes.language(c); }
                     public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
@@ -322,10 +423,22 @@ public class OpcionesActivity extends Activity {
                     public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); }
                 });
+                fila(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
+                });
                 fila(Idioma.t(c, "Música del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.musicaLanzador(c) ? 1 : 0; }
                     public void poner(int v) {
                         Ajustes.setMusicaLanzador(c, v == 1);
+                        MusicaLanzador.actualizar(c);
+                    }
+                });
+                fila(Idioma.t(c, "Pista de música"), Idioma.ta(c, Ajustes.BGM_TRACKS_ES), new Valor() {
+                    public int leer() { return Ajustes.bgmTrack(c); }
+                    public void poner(int v) {
+                        Ajustes.setBsoUri(c, "");
+                        Ajustes.setBgmTrack(c, v);
                         MusicaLanzador.actualizar(c);
                     }
                 });
@@ -342,6 +455,11 @@ public class OpcionesActivity extends Activity {
                         mostrar();
                     });
                 }
+                botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
+                    Ajustes.aplicarPerfilDetectado(c);
+                    mostrar();
+                    mostrarAviso(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
+                });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> {
                             Ajustes.restablecerSistema(c);
@@ -408,6 +526,10 @@ public class OpcionesActivity extends Activity {
                         Ajustes.setPadLayout(c, v);
                         if (ayuda != null) ayuda.setText(Ajustes.ayudaOpciones(c));
                     }
+                });
+                fila(Idioma.t(c, "Atajo Turbo"), Idioma.ta(c, Ajustes.TURBO_KEY_ES), new Valor() {
+                    public int leer() { return Ajustes.turboKey(c); }
+                    public void poner(int v) { Ajustes.setTurboKey(c, v); }
                 });
                 fila(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }

@@ -48,7 +48,7 @@ import java.util.Set;
 
 /** Activity de juego: aloja UnityPlayer directamente, carga libmardestrella.so, filtros visuales y Menú Rápido. */
 public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEvents {
-    private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles" };
+    private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles", "Extras" };
 
     private static final class MenuItem {
         final View view;
@@ -79,13 +79,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private LinearLayout pestanasMenu, filasMenu;
     private Estilo.SmoothScrollView scrollMenu;
     private View btnVolverMenu;
-    private TextView btnAjustesFlotante, txtFps, avisoMenu, ayudaMenu, avisoJuego;
+    private TextView btnAjustesFlotante, txtFps, txtTurbo, avisoMenu, ayudaMenu, avisoJuego;
 
     private final List<MenuItem> itemsMenu = new ArrayList<>();
     private int seccionMenu = 0;
     private int vistaJuego = 0; // 0=principal, 1=guardar ranuras, 2=cargar ranuras
+    private int vistaExtras = 0; // 0=principal, 1=estadísticas y logros
     private int filaIndice = 0;
     private int quickLoadOnStart = -1;
+    private long ultimoAutoBackupMs = 0L;
     private boolean menuAbierto = false;
     private boolean bridgeIniciado = false;
     private Object backCallbackToken = null;
@@ -336,6 +338,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         detenerVibracion();
         fpsLoopActivo = false;
         if (filtroOverlay != null) filtroOverlay.detener();
+        if (Ajustes.autoBackup(this)) {
+            long now = SystemClock.uptimeMillis();
+            if (now - ultimoAutoBackupMs >= 60_000L) {
+                ultimoAutoBackupMs = now;
+                Ajustes.crearAutoBackup(this);
+            }
+        }
         super.onPause();
         try {
             if (mUnityPlayer != null) mUnityPlayer.onPause();
@@ -421,6 +430,16 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         lpFps.topMargin = Estilo.dp(this, 10);
         lpFps.leftMargin = Estilo.dp(this, 12);
         addContentView(txtFps, lpFps);
+
+        // 2a. Indicador flotante de Turbo arriba-izquierda (junto al contador FPS)
+        txtTurbo = Estilo.texto(this, "⚡ 2x", 11.5f, Color.rgb(255, 240, 185), true);
+        txtTurbo.setBackground(Estilo.redondeado(Color.argb(185, 62, 34, 12), Estilo.dp(this, 6), Estilo.AMBAR, 1));
+        txtTurbo.setPadding(Estilo.dp(this, 8), Estilo.dp(this, 3), Estilo.dp(this, 8), Estilo.dp(this, 3));
+        txtTurbo.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lpTurbo = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        lpTurbo.topMargin = Estilo.dp(this, 10);
+        lpTurbo.leftMargin = Estilo.dp(this, 78);
+        addContentView(txtTurbo, lpTurbo);
 
         // 2b. Aviso flotante superior centrado (guardado / carga / inicio rápido)
         avisoJuego = Estilo.avisoBanner(this, "");
@@ -542,6 +561,23 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 fpsLoopActivo = false;
             }
         }
+        if (txtTurbo != null) {
+            int tm = Ajustes.turboMode(this);
+            if (tm > 0) {
+                txtTurbo.setText("⚡ " + Ajustes.TURBO_SHORT[tm]);
+                FrameLayout.LayoutParams lpT = (FrameLayout.LayoutParams) txtTurbo.getLayoutParams();
+                if (lpT != null) {
+                    int wantLeft = Estilo.dp(this, verFps ? 78 : 12);
+                    if (lpT.leftMargin != wantLeft) {
+                        lpT.leftMargin = wantLeft;
+                        txtTurbo.setLayoutParams(lpT);
+                    }
+                }
+                txtTurbo.setVisibility(View.VISIBLE);
+            } else {
+                txtTurbo.setVisibility(View.GONE);
+            }
+        }
         if (btnAjustesFlotante != null) {
             btnAjustesFlotante.setVisibility(Ajustes.touchMode(this) == 2 ? View.GONE : View.VISIBLE);
         }
@@ -563,6 +599,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             vistaJuego = 0;
             filaIndice = 0;
             pintarSeccionMenu();
+        } else if (seccionMenu == 4 && vistaExtras != 0) {
+            vistaExtras = 0;
+            filaIndice = 0;
+            pintarSeccionMenu();
         } else {
             cerrarMenu();
         }
@@ -573,6 +613,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         menuAbierto = true;
         seccionMenu = 0;
         vistaJuego = 0;
+        vistaExtras = 0;
         filaIndice = 0;
         if (mUnityPlayer != null) {
             mUnityPlayer.setFocusable(false);
@@ -668,7 +709,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             t.setBackground(Estilo.pestana(this, activa));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccionMenu = n; vistaJuego = 0; filaIndice = 0; pintarSeccionMenu(); });
+            t.setOnClickListener(v -> { seccionMenu = n; vistaJuego = 0; vistaExtras = 0; filaIndice = 0; pintarSeccionMenu(); });
             t.setFocusable(false);
             pestanasMenu.addView(t, tp);
         }
@@ -694,7 +735,12 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         filaIndice = 0;
                         pintarSeccionMenu();
                     });
+                    filaOpcion(Idioma.t(c, "Velocidad Turbo"), Idioma.ta(c, Ajustes.TURBO_ES), new Valor() {
+                        public int leer() { return Ajustes.turboMode(c); }
+                        public void poner(int v) { Ajustes.setTurboMode(c, v); aplicarLive(); }
+                    });
                     botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), false, () -> {
+                        if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
                         Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
                         if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
                         Intent i = new Intent(this, LanzadorActivity.class);
@@ -704,6 +750,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         finish();
                     });
                     botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
+                        if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
                         Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
                         finishAffinity();
                         System.exit(0);
@@ -713,7 +760,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 }
                 break;
 
-            case 1: // Sistema
+            case 1: { // Sistema
+                Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
                 filaOpcion(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
                     public int leer() { return Ajustes.language(c); }
                     public void poner(int v) { Ajustes.setLanguage(c, v); pintarSeccionMenu(); }
@@ -722,9 +770,20 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); aplicarLive(); }
                 });
+                filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
+                });
+                botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
+                    Ajustes.aplicarPerfilDetectado(c);
+                    aplicarLive();
+                    pintarSeccionMenu();
+                    mostrarAvisoMenu(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
+                });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerSistema(c), "Ajustes de la sección restablecidos."));
                 break;
+            }
 
             case 2: // Imagen (adaptada a Sea of Stars)
                 filaOpcion(Idioma.t(c, "Relación de aspecto"),
@@ -778,7 +837,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
                 break;
 
-            default: // Controles
+            case 3: // Controles
                 filaOpcion(Idioma.t(c, "Controles táctiles"), Idioma.ta(c, "Auto", "Siempre", "Desactivados"), new Valor() {
                     public int leer() { return Ajustes.touchMode(c); }
                     public void poner(int v) { Ajustes.setTouchMode(c, v); aplicarLive(); }
@@ -789,6 +848,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         Ajustes.setPadLayout(c, v);
                         if (ayudaMenu != null) ayudaMenu.setText(Ajustes.ayudaOpciones(c));
                     }
+                });
+                filaOpcion(Idioma.t(c, "Atajo Turbo"), Idioma.ta(c, Ajustes.TURBO_KEY_ES), new Valor() {
+                    public int leer() { return Ajustes.turboKey(c); }
+                    public void poner(int v) { Ajustes.setTurboKey(c, v); }
                 });
                 filaOpcion(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
@@ -807,9 +870,120 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
                 break;
+
+            default: // Extras (Trucos, Reliquias, Estadísticas y logros)
+                if (vistaExtras == 1) {
+                    pintarStatsMenu();
+                } else {
+                    botonAccion(Idioma.t(c, "♥  Curar grupo al 100% (HP y MP)"), true, () -> {
+                        cerrarMenu();
+                        MardestrellaBridge.healParty();
+                    });
+                    botonAccion(Idioma.t(c, "🏆  Estadísticas y logros"), false, () -> {
+                        vistaExtras = 1;
+                        filaIndice = 0;
+                        pintarSeccionMenu();
+                    });
+                    filaOpcion(Idioma.t(c, "Invencibilidad (Sin daño)"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                        public int leer() { return Ajustes.godMode(c) ? 1 : 0; }
+                        public void poner(int v) { Ajustes.setGodMode(c, v == 1); MardestrellaBridge.applyExtras(c); }
+                    });
+                    filaOpcion(Idioma.t(c, "Multiplicador de daño"), Idioma.ta(c, Ajustes.DMG_MULT_ES), new Valor() {
+                        public int leer() { return Ajustes.damageMult(c); }
+                        public void poner(int v) { Ajustes.setDamageMult(c, v); MardestrellaBridge.applyExtras(c); }
+                    });
+                    filaOpcion(Idioma.t(c, "Multiplicador de EXP"), Idioma.ta(c, Ajustes.XP_MULT_ES), new Valor() {
+                        public int leer() { return Ajustes.xpMult(c); }
+                        public void poner(int v) { Ajustes.setXpMult(c, v); MardestrellaBridge.applyExtras(c); }
+                    });
+                    filaOpcion(Idioma.t(c, "Multiplicador de Oro"), Idioma.ta(c, Ajustes.GOLD_MULT_ES), new Valor() {
+                        public int leer() { return Ajustes.goldMult(c); }
+                        public void poner(int v) { Ajustes.setGoldMult(c, v); MardestrellaBridge.applyExtras(c); }
+                    });
+                    filaOpcion(Idioma.t(c, "MP infinito"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                        public int leer() { return Ajustes.infiniteMp(c) ? 1 : 0; }
+                        public void poner(int v) { Ajustes.setInfiniteMp(c, v == 1); MardestrellaBridge.applyExtras(c); }
+                    });
+                    filaOpcion(Idioma.t(c, "Combo y Definitiva infinitos"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                        public int leer() { return Ajustes.infiniteComboUlt(c) ? 1 : 0; }
+                        public void poner(int v) { Ajustes.setInfiniteComboUlt(c, v == 1); MardestrellaBridge.applyExtras(c); }
+                    });
+                    final int[] diffSel = { 0 };
+                    String[] diffOpts = Idioma.ta(c, "Historia (Fácil)", "Normal", "Difícil", "Quitar reliquias");
+                    filaOpcion(Idioma.t(c, "Reliquias / Dificultad"), diffOpts, new Valor() {
+                        public int leer() { return diffSel[0]; }
+                        public void poner(int v) {
+                            diffSel[0] = v;
+                            MardestrellaBridge.setDifficulty(v);
+                            mostrarAvisoMenu(diffOpts[v]);
+                        }
+                    });
+                    botonAccion(Idioma.t(c, "↺  Restablecer trucos y Turbo"), false, () ->
+                            confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
+                }
+                break;
         }
 
         enfocarFilaActual();
+    }
+
+    private void pintarStatsMenu() {
+        final Context c = this;
+        java.util.Map<String, String> st = new java.util.HashMap<>(Ajustes.leerStatsGuardado(c));
+        String live = MardestrellaBridge.gameStats();
+        if (live != null && !live.isEmpty()) {
+            for (String line : live.split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq > 0) {
+                    String k = line.substring(0, eq).trim();
+                    String v = line.substring(eq + 1).trim();
+                    if (!v.isEmpty() && !"0".equals(v)) st.put(k, v);
+                }
+            }
+        }
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
+        String zone = st.getOrDefault("zone", "");
+        String level = st.getOrDefault("level", "0");
+        String time = st.getOrDefault("playTime", "");
+        String saves = st.getOrDefault("saves", "0");
+        String deaths = st.getOrDefault("deaths", "0");
+        String ach = st.getOrDefault("achievements", "—");
+        String autoBak = Ajustes.fechaAutoBackup(c);
+
+        filaInfo(Idioma.t(c, "Zona actual"), zone.isEmpty() ? "—" : zone);
+        filaInfo(Idioma.t(c, "Nivel del grupo"), "0".equals(level) ? "—" : ("Nv." + level));
+        filaInfo(Idioma.t(c, "Tiempo jugado"), time.isEmpty() ? "—" : time);
+        filaInfo(Idioma.t(c, "Guardados / Derrotas"), saves + "  /  " + deaths);
+        filaInfo(Idioma.t(c, "Logros desbloqueados"), ach);
+        filaInfo(Idioma.t(c, "Consola detectada"), perfil.nombre);
+        filaInfo(Idioma.t(c, "Resolución / Turbo"),
+                Ajustes.resumenResolucion(c, Math.max(dm.widthPixels, dm.heightPixels), Math.min(dm.widthPixels, dm.heightPixels))
+                        + "  ·  " + Ajustes.TURBO_SHORT[Ajustes.turboMode(c)]);
+        filaInfo(Idioma.t(c, "Auto-backup"), autoBak.isEmpty() ? Idioma.t(c, "Sin copia") : autoBak);
+
+        botonAccion(Idioma.t(c, "↩  Volver"), true, () -> {
+            vistaExtras = 0;
+            filaIndice = 0;
+            pintarSeccionMenu();
+        });
+    }
+
+    private void filaInfo(String label, String valor) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Estilo.fila(this));
+        row.setMinimumHeight(Estilo.dp(this, 38));
+        row.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 8), Estilo.dp(this, 22), Estilo.dp(this, 8));
+        row.addView(Estilo.texto(this, label, 12.5f, Estilo.TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView tv = Estilo.texto(this, valor, 12.2f, Estilo.AMBAR, true);
+        tv.setGravity(Gravity.END);
+        row.addView(tv, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Estilo.dp(this, 3);
+        lp.bottomMargin = Estilo.dp(this, 3);
+        filasMenu.addView(row, lp);
     }
 
     private void enfocarFilaActual() {
@@ -994,6 +1168,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         int delta = (kc == KeyEvent.KEYCODE_BUTTON_R1) ? 1 : (SECCIONES.length - 1);
                         seccionMenu = (seccionMenu + delta) % SECCIONES.length;
                         vistaJuego = 0;
+                        vistaExtras = 0;
                         filaIndice = 0;
                         pintarSeccionMenu();
                     }
@@ -1040,6 +1215,22 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 }
             }
             return true;
+        }
+
+        // Atajo rápido de Turbo en juego (L3 / R3 / L2)
+        if (down && primerPulso) {
+            int tk = Ajustes.turboKey(this);
+            int targetKey = (tk == 1) ? KeyEvent.KEYCODE_BUTTON_THUMBL
+                    : (tk == 2) ? KeyEvent.KEYCODE_BUTTON_THUMBR
+                    : (tk == 3) ? KeyEvent.KEYCODE_BUTTON_L2 : -1;
+            if (targetKey != -1 && kc == targetKey) {
+                int next = (Ajustes.turboMode(this) == 0) ? 2 : 0;
+                Ajustes.setTurboMode(this, next);
+                MardestrellaBridge.applyExtras(this);
+                actualizarHudAuxiliar();
+                mostrarAvisoJuego("⚡ Turbo " + Idioma.t(this, Ajustes.TURBO_ES[next]));
+                return true;
+            }
         }
 
         if (mUnityPlayer != null && Ajustes.esLayoutInvertido(this)) {

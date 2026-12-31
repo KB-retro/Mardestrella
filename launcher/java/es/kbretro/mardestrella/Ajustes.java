@@ -2,47 +2,76 @@ package es.kbretro.mardestrella;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
+import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.9";
+    static final String VERSION = "1.0.10";
 
     // Claves
-    private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
-    private static final String K_FOV_IDX       = "fov_idx";            // 0..5 -> 75..125% (default 3 = 100%)
-    private static final String K_HIDE_BARS     = "hide_cutscene_bars";
-    private static final String K_IGNORE_SAFE   = "ignore_safe_area";
-    private static final String K_STRETCH       = "pixel_stretch";      // true = llenar pantalla (default)
-    private static final String K_FPS           = "target_fps";         // 30 / 60 / 120
-    private static final String K_TOUCH         = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
-    private static final String K_PAD_LAYOUT    = "pad_layout";         // 0=Nintendo (RG477M estándar), 1=Xbox (A/B y X/Y intercambiados)
-    private static final String K_VIBRACION     = "vibracion";
-    private static final String K_FPS_COUNTER   = "fps_counter";
-    private static final String K_MUSICA        = "musica_lanzador";
-    private static final String K_BSO_URI       = "bso_uri";
-    private static final String K_LANGUAGE      = "language";           // 0=Auto, 1=ES, 2=EN
-    private static final String K_INTRO_VISTA   = "intro_vista";
-    private static final String K_SAFE_MODE     = "safe_mode";
-    private static final String K_LAST_VERSION  = "last_version";
-    private static final String K_QUICK_LOAD    = "pending_quick_load"; // -1=ninguno, 0=última/auto, 1..4=ranura
+    private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
+    private static final String K_FOV_IDX         = "fov_idx";            // 0..5 -> 75..125% (default 3 = 100%)
+    private static final String K_HIDE_BARS       = "hide_cutscene_bars";
+    private static final String K_IGNORE_SAFE     = "ignore_safe_area";
+    private static final String K_STRETCH         = "pixel_stretch";      // true = llenar pantalla (default)
+    private static final String K_FPS             = "target_fps";         // 30 / 60 / 120
+    private static final String K_TOUCH           = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
+    private static final String K_PAD_LAYOUT      = "pad_layout";         // 0=Nintendo (RG477M estándar), 1=Xbox (A/B y X/Y intercambiados)
+    private static final String K_VIBRACION       = "vibracion";
+    private static final String K_FPS_COUNTER     = "fps_counter";
+    private static final String K_MUSICA          = "musica_lanzador";
+    private static final String K_BGM_TRACK       = "bgm_track";          // 0..4
+    private static final String K_BSO_URI         = "bso_uri";
+    private static final String K_LANGUAGE        = "language";           // 0=Auto, 1=ES, 2=EN
+    private static final String K_INTRO_VISTA     = "intro_vista";
+    private static final String K_SAFE_MODE       = "safe_mode";
+    private static final String K_LAST_VERSION    = "last_version";
+    private static final String K_QUICK_LOAD      = "pending_quick_load"; // -1=ninguno, 0=última/auto, 1..4=ranura
+    private static final String K_PROFILE_APPLIED = "profile_applied";
+
+    // v1.0.10: Turbo, Auto-backup y Trucos opcionales
+    private static final String K_TURBO           = "turbo_mode";         // 0=1x, 1=1.5x, 2=2x, 3=3x
+    private static final String K_TURBO_KEY       = "turbo_key";          // 0=Desactivado, 1=L3, 2=R3, 3=L2
+    private static final String K_AUTO_BACKUP     = "auto_backup";        // true por defecto
+    private static final String K_AUTO_BACKUP_TS  = "auto_backup_ts";
+    private static final String K_GOD_MODE        = "cheat_god_mode";
+    private static final String K_DMG_MULT        = "cheat_dmg_mult";     // 0=1x, 1=2x, 2=4x, 3=9999
+    private static final String K_XP_MULT         = "cheat_xp_mult";      // 0=1x, 1=2x, 2=4x
+    private static final String K_GOLD_MULT       = "cheat_gold_mult";    // 0=1x, 1=2x, 2=4x
+    private static final String K_INF_MP          = "cheat_inf_mp";
+    private static final String K_INF_COMBO       = "cheat_inf_combo";
 
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
-    private static final String K_VISUAL_FILTER = "visual_filter";      // 0..6
-    private static final String K_CRT           = "crt_enabled";
-    private static final String K_DITHER        = "dither_enabled";
-    private static final String K_UPSCALER      = "upscaler_mode";      // 0=PixelAA, 1=Point, 2=Bilinear
-    private static final String K_SHARPNESS     = "sharpness";          // 0=Suave, 1=Media, 2=Alta (intensidad filtro)
-    private static final String K_RES_SCALE     = "res_scale";          // kept for JNI signature stability
+    private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..6
+    private static final String K_CRT             = "crt_enabled";
+    private static final String K_DITHER          = "dither_enabled";
+    private static final String K_UPSCALER        = "upscaler_mode";      // 0=PixelAA, 1=Point, 2=Bilinear
+    private static final String K_SHARPNESS       = "sharpness";          // 0=Suave, 1=Media, 2=Alta (intensidad filtro)
+    private static final String K_RES_SCALE       = "res_scale";          // kept for JNI signature stability
 
     static final int[] FOV_X100_VALS = { 75, 83, 91, 100, 111, 125 };
     static final String[] FOV_LABELS_ES = {
@@ -55,6 +84,21 @@ final class Ajustes {
     };
     static final int[] FPS_VALS = { 30, 60, 120 };
     static final String[] PAD_LAYOUT_ES = { "Nintendo (Estándar RG477M)", "Xbox (A/B y X/Y intercambiados)" };
+
+    static final String[] BGM_TRACKS_ES = {
+            "Guerreros del Solsticio",
+            "Cuna de Luna (Mooncradle)",
+            "Cascadas de Coral",
+            "Puerto de Brisk",
+            "Tema de Seraï"
+    };
+
+    static final String[] TURBO_ES = { "1x (Normal)", "1.5x (Rápido)", "2x (Turbo)", "3x (Ultra)" };
+    static final String[] TURBO_SHORT = { "1x", "1.5x", "2x", "3x" };
+    static final String[] TURBO_KEY_ES = { "Desactivado", "L3 (Stick Izq.)", "R3 (Stick Der.)", "L2" };
+    static final String[] DMG_MULT_ES = { "1x (Normal)", "2x", "4x", "9999 (Un golpe)" };
+    static final String[] XP_MULT_ES = { "1x (Normal)", "2x", "4x" };
+    static final String[] GOLD_MULT_ES = { "1x (Normal)", "2x", "4x" };
 
     static final String[] FILTROS_ES = {
             "Original",
@@ -77,6 +121,23 @@ final class Ajustes {
             "Media",
             "Alta"
     };
+
+    static final class PerfilConsola {
+        final String nombre;
+        final int aspectMode;
+        final int touchMode;
+        final int targetFps;
+        final boolean ignoreSafeArea;
+        final int padLayout;
+        PerfilConsola(String nombre, int aspectMode, int touchMode, int targetFps, boolean ignoreSafeArea, int padLayout) {
+            this.nombre = nombre;
+            this.aspectMode = aspectMode;
+            this.touchMode = touchMode;
+            this.targetFps = targetFps;
+            this.ignoreSafeArea = ignoreSafeArea;
+            this.padLayout = padLayout;
+        }
+    }
 
     private Ajustes() {}
 
@@ -101,6 +162,14 @@ final class Ajustes {
 
     static File archivoTrace(Context c) {
         return new File(carpetaDatos(c), "mardestrella_trace.txt");
+    }
+
+    static File archivoSlotsCache(Context c) {
+        return new File(carpetaDatos(c), "mardestrella_slots.txt");
+    }
+
+    static File archivoAutoBackup(Context c) {
+        return new File(carpetaDatos(c), "mardestrella_autobackup.zip");
     }
 
     private static String leerArchivo(File f) {
@@ -186,9 +255,13 @@ final class Ajustes {
             SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
-                    .putInt(K_QUICK_LOAD, -1)
-                    .putInt(K_PAD_LAYOUT, 0);
-            if (!"1.0.5".equals(prev) && !"1.0.6".equals(prev) && !"1.0.7".equals(prev) && !"1.0.8".equals(prev)) {
+                    .putInt(K_QUICK_LOAD, -1);
+            boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
+                    || "1.0.7".equals(prev) || "1.0.8".equals(prev) || "1.0.9".equals(prev);
+            if (!"1.0.9".equals(prev)) {
+                ed.putInt(K_PAD_LAYOUT, 0);
+            }
+            if (!conservar) {
                 ed.putInt(K_FOV_IDX, 3)
                         .putBoolean(K_STRETCH, true)
                         .putInt(K_UPSCALER, 0)
@@ -199,6 +272,9 @@ final class Ajustes {
                         .putInt(K_RES_SCALE, 2);
             }
             ed.apply();
+            if (prev.isEmpty() && !prefs(c).getBoolean(K_PROFILE_APPLIED, false)) {
+                aplicarPerfilDetectado(c);
+            }
             limpiarUltimoError(c);
             limpiarTrace(c);
             sincronizarIni(c);
@@ -223,6 +299,13 @@ final class Ajustes {
             sb.append("upscalerMode=").append(upscalerMode(c)).append('\n');
             sb.append("sharpness=").append(sharpness(c)).append('\n');
             sb.append("resScaleIdx=").append(resScale(c)).append('\n');
+            sb.append("turboMode=").append(turboMode(c)).append('\n');
+            sb.append("damageMult=").append(damageMult(c)).append('\n');
+            sb.append("xpMult=").append(xpMult(c)).append('\n');
+            sb.append("goldMult=").append(goldMult(c)).append('\n');
+            sb.append("godMode=").append(godMode(c) ? 1 : 0).append('\n');
+            sb.append("infiniteMp=").append(infiniteMp(c) ? 1 : 0).append('\n');
+            sb.append("infiniteComboUlt=").append(infiniteComboUlt(c) ? 1 : 0).append('\n');
             int ql = pendingQuickLoad(c);
             if (ql >= 0) {
                 sb.append("quickLoadSlot=").append(ql).append('\n');
@@ -387,6 +470,146 @@ final class Ajustes {
         }
     }
 
+    private static final Pattern PAT_LEVEL = Pattern.compile("\"currentLevel\"\\s*:\\s*(\\d+)");
+    private static final Pattern PAT_TIME = Pattern.compile("\"playTime\"\\s*:\\s*([0-9.]+)");
+    private static final Pattern PAT_SAVES = Pattern.compile("\"saveCount\"\\s*:\\s*(\\d+)");
+    private static final Pattern PAT_DEATHS = Pattern.compile("\"deathCount\"\\s*:\\s*(\\d+)");
+    private static final Pattern PAT_UNLOCKED = Pattern.compile("\"unlocked\"\\s*:\\s*true");
+
+    private static String formatearTiempo(double seconds) {
+        if (seconds <= 0 || seconds > 36000000) return "";
+        long totalMin = (long) (seconds / 60.0);
+        long h = totalMin / 60;
+        long m = totalMin % 60;
+        return String.format(Locale.ROOT, "%02dh %02dm", h, m);
+    }
+
+    private static Map<String, String> leerCacheRanuras(Context c) {
+        Map<String, String> map = new HashMap<>();
+        String raw = leerArchivo(archivoSlotsCache(c));
+        if (raw == null) return map;
+        for (String line : raw.split("\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) {
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                if (!v.isEmpty()) map.put(k, v);
+            }
+        }
+        return map;
+    }
+
+    private static String leerTextoSos(File f) {
+        if (f == null || !f.isFile() || f.length() <= 0 || f.length() > 16L * 1024L * 1024L) return null;
+        try {
+            byte[] head = new byte[4];
+            try (FileInputStream fis = new FileInputStream(f)) {
+                int r = fis.read(head);
+                if (r <= 0) return null;
+            }
+            InputStream in = new FileInputStream(f);
+            boolean isGzip = (head[0] == (byte) 0x1F && head[1] == (byte) 0x8B);
+            boolean isZlib = (head[0] == (byte) 0x78 && ((head[1] & 0xFF) == 0x9C || (head[1] & 0xFF) == 0x01 || (head[1] & 0xFF) == 0xDA));
+            if (isGzip) in = new GZIPInputStream(in);
+            else if (isZlib) in = new InflaterInputStream(in);
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream src = in) {
+                byte[] buf = new byte[16384];
+                int n;
+                int total = 0;
+                while ((n = src.read(buf)) > 0 && total < 2 * 1024 * 1024) {
+                    baos.write(buf, 0, n);
+                    total += n;
+                }
+            }
+            byte[] data = baos.toByteArray();
+            if (data.length >= 2 && data[0] == (byte) 0xFF && data[1] == (byte) 0xFE) {
+                return new String(data, 2, data.length - 2, StandardCharsets.UTF_16LE);
+            }
+            if (data.length >= 2 && data[0] == (byte) 0xFE && data[1] == (byte) 0xFF) {
+                return new String(data, 2, data.length - 2, StandardCharsets.UTF_16BE);
+            }
+            return new String(data, StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static String leerResumenRanura(Context c, int slot1Based) {
+        File sos = buscarArchivoRanura(c, slot1Based);
+        if (sos == null) return "";
+        File cacheFile = archivoSlotsCache(c);
+        if (cacheFile.isFile() && cacheFile.lastModified() + 5000L >= sos.lastModified()) {
+            Map<String, String> cache = leerCacheRanuras(c);
+            String cached = cache.get("slot" + slot1Based);
+            if (cached != null && !cached.isEmpty()) return cached;
+        }
+        String text = leerTextoSos(sos);
+        if (text != null && text.length() > 10) {
+            StringBuilder sb = new StringBuilder();
+            Matcher ml = PAT_LEVEL.matcher(text);
+            if (ml.find()) {
+                sb.append("Nv.").append(ml.group(1));
+            }
+            Matcher mt = PAT_TIME.matcher(text);
+            if (mt.find()) {
+                try {
+                    String ft = formatearTiempo(Double.parseDouble(mt.group(1)));
+                    if (!ft.isEmpty()) {
+                        if (sb.length() > 0) sb.append(" · ");
+                        sb.append(ft);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (sb.length() > 0) return sb.toString();
+        }
+        return "";
+    }
+
+    static Map<String, String> leerStatsGuardado(Context c) {
+        Map<String, String> out = new HashMap<>();
+        Map<String, String> cache = leerCacheRanuras(c);
+        if (cache.containsKey("stats_level")) out.put("level", cache.get("stats_level"));
+        if (cache.containsKey("stats_time")) out.put("playTime", cache.get("stats_time"));
+        if (cache.containsKey("stats_saves")) out.put("saves", cache.get("stats_saves"));
+        if (cache.containsKey("stats_deaths")) out.put("deaths", cache.get("stats_deaths"));
+        if (cache.containsKey("stats_zone")) out.put("zone", cache.get("stats_zone"));
+
+        File sos = buscarArchivoRanura(c, 0);
+        if (sos != null) {
+            String text = leerTextoSos(sos);
+            if (text != null && text.length() > 10) {
+                if (!out.containsKey("level") || "0".equals(out.get("level"))) {
+                    Matcher ml = PAT_LEVEL.matcher(text);
+                    if (ml.find()) out.put("level", ml.group(1));
+                }
+                if (!out.containsKey("playTime") || out.get("playTime").isEmpty()) {
+                    Matcher mt = PAT_TIME.matcher(text);
+                    if (mt.find()) {
+                        try {
+                            String ft = formatearTiempo(Double.parseDouble(mt.group(1)));
+                            if (!ft.isEmpty()) out.put("playTime", ft);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+                if (!out.containsKey("saves") || "0".equals(out.get("saves"))) {
+                    Matcher ms = PAT_SAVES.matcher(text);
+                    if (ms.find()) out.put("saves", ms.group(1));
+                }
+                if (!out.containsKey("deaths") || "0".equals(out.get("deaths"))) {
+                    Matcher md = PAT_DEATHS.matcher(text);
+                    if (md.find()) out.put("deaths", md.group(1));
+                }
+                Matcher ma = PAT_UNLOCKED.matcher(text);
+                int ach = 0;
+                while (ma.find()) ach++;
+                if (ach > 0) out.put("achievements", String.valueOf(ach));
+            }
+        }
+        return out;
+    }
+
     static String descripcionRanura(Context c, int slot1Based) {
         File f = buscarArchivoRanura(c, slot1Based);
         String base = (slot1Based == 0)
@@ -395,8 +618,176 @@ final class Ajustes {
         if (f == null) {
             return base + "  —  " + Idioma.t(c, "Vacía");
         }
+        String resumen = leerResumenRanura(c, slot1Based);
+        if (!resumen.isEmpty()) {
+            return base + "  ·  " + resumen;
+        }
         String fecha = fechaArchivo(f);
         return fecha.isEmpty() ? base : (base + "  ·  " + fecha);
+    }
+
+    // Música del lanzador (0..4)
+    static int bgmTrack(Context c) { return Math.max(0, Math.min(BGM_TRACKS_ES.length - 1, prefs(c).getInt(K_BGM_TRACK, 0))); }
+    static void setBgmTrack(Context c, int v) { prefs(c).edit().putInt(K_BGM_TRACK, Math.max(0, Math.min(BGM_TRACKS_ES.length - 1, v))).apply(); }
+
+    // Turbo & atajo
+    static int turboMode(Context c) { return Math.max(0, Math.min(TURBO_ES.length - 1, prefs(c).getInt(K_TURBO, 0))); }
+    static void setTurboMode(Context c, int v) { putInt(c, K_TURBO, Math.max(0, Math.min(TURBO_ES.length - 1, v))); }
+    static int turboKey(Context c) { return Math.max(0, Math.min(TURBO_KEY_ES.length - 1, prefs(c).getInt(K_TURBO_KEY, 0))); }
+    static void setTurboKey(Context c, int v) { putInt(c, K_TURBO_KEY, Math.max(0, Math.min(TURBO_KEY_ES.length - 1, v))); }
+
+    // Auto-backup al salir / pausar
+    static boolean autoBackup(Context c) { return prefs(c).getBoolean(K_AUTO_BACKUP, true); }
+    static void setAutoBackup(Context c, boolean v) { putBool(c, K_AUTO_BACKUP, v); }
+    static String fechaAutoBackup(Context c) {
+        File f = archivoAutoBackup(c);
+        if (!f.isFile() || f.length() <= 0) return "";
+        return fechaArchivo(f);
+    }
+
+    private static void zipSavesRec(File root, File cur, ZipOutputStream zos, int[] count) throws Exception {
+        File[] list = cur.listFiles();
+        if (list == null) return;
+        byte[] buf = new byte[8192];
+        for (File f : list) {
+            String n = f.getName();
+            if (n.startsWith("mardestrella")) continue;
+            if (f.isDirectory()) {
+                zipSavesRec(root, f, zos, count);
+            } else if (n.endsWith(".sos")) {
+                String rel = root.toURI().relativize(f.toURI()).getPath();
+                zos.putNextEntry(new ZipEntry(rel));
+                try (FileInputStream fis = new FileInputStream(f)) {
+                    int r;
+                    while ((r = fis.read(buf)) > 0) zos.write(buf, 0, r);
+                }
+                zos.closeEntry();
+                count[0]++;
+            }
+        }
+    }
+
+    static int crearAutoBackup(Context c) {
+        File root = carpetaDatos(c);
+        File target = archivoAutoBackup(c);
+        File tmp = new File(root, "mardestrella_autobackup.zip.tmp");
+        try {
+            int[] count = { 0 };
+            try (FileOutputStream fos = new FileOutputStream(tmp);
+                 ZipOutputStream zos = new ZipOutputStream(fos)) {
+                zipSavesRec(root, root, zos, count);
+            }
+            if (count[0] > 0) {
+                if (target.exists()) target.delete();
+                if (tmp.renameTo(target)) {
+                    prefs(c).edit().putLong(K_AUTO_BACKUP_TS, System.currentTimeMillis()).apply();
+                    return count[0];
+                }
+            }
+            if (tmp.exists()) tmp.delete();
+            return 0;
+        } catch (Throwable ignored) {
+            if (tmp.exists()) tmp.delete();
+            return 0;
+        }
+    }
+
+    static int restaurarAutoBackup(Context c) {
+        File root = carpetaDatos(c);
+        File src = archivoAutoBackup(c);
+        if (!src.isFile() || src.length() <= 0) return 0;
+        try (FileInputStream fis = new FileInputStream(src);
+             ZipInputStream zis = new ZipInputStream(fis)) {
+            String rootCanon = root.getCanonicalPath();
+            byte[] buf = new byte[8192];
+            int count = 0;
+            ZipEntry ze;
+            while ((ze = zis.getNextEntry()) != null) {
+                if (ze.isDirectory()) continue;
+                File out = new File(root, ze.getName());
+                if (!out.getCanonicalPath().startsWith(rootCanon + File.separator)) continue; // Zip Slip guard
+                File parent = out.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    int n;
+                    while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                count++;
+            }
+            return count;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    // Trucos opcionales
+    static boolean godMode(Context c) { return prefs(c).getBoolean(K_GOD_MODE, false); }
+    static void setGodMode(Context c, boolean v) { putBool(c, K_GOD_MODE, v); }
+
+    static int damageMult(Context c) { return Math.max(0, Math.min(DMG_MULT_ES.length - 1, prefs(c).getInt(K_DMG_MULT, 0))); }
+    static void setDamageMult(Context c, int v) { putInt(c, K_DMG_MULT, Math.max(0, Math.min(DMG_MULT_ES.length - 1, v))); }
+
+    static int xpMult(Context c) { return Math.max(0, Math.min(XP_MULT_ES.length - 1, prefs(c).getInt(K_XP_MULT, 0))); }
+    static void setXpMult(Context c, int v) { putInt(c, K_XP_MULT, Math.max(0, Math.min(XP_MULT_ES.length - 1, v))); }
+
+    static int goldMult(Context c) { return Math.max(0, Math.min(GOLD_MULT_ES.length - 1, prefs(c).getInt(K_GOLD_MULT, 0))); }
+    static void setGoldMult(Context c, int v) { putInt(c, K_GOLD_MULT, Math.max(0, Math.min(GOLD_MULT_ES.length - 1, v))); }
+
+    static boolean infiniteMp(Context c) { return prefs(c).getBoolean(K_INF_MP, false); }
+    static void setInfiniteMp(Context c, boolean v) { putBool(c, K_INF_MP, v); }
+
+    static boolean infiniteComboUlt(Context c) { return prefs(c).getBoolean(K_INF_COMBO, false); }
+    static void setInfiniteComboUlt(Context c, boolean v) { putBool(c, K_INF_COMBO, v); }
+
+    // Autodetección de consola portátil
+    static PerfilConsola detectarConsola(Context c) {
+        String id = ((Build.MODEL == null ? "" : Build.MODEL) + " "
+                + (Build.DEVICE == null ? "" : Build.DEVICE) + " "
+                + (Build.PRODUCT == null ? "" : Build.PRODUCT) + " "
+                + (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER)).toLowerCase(Locale.ROOT);
+        DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        int sw = Math.max(dm.widthPixels, dm.heightPixels);
+        int sh = Math.min(dm.widthPixels, dm.heightPixels);
+        float ar = (sh > 0) ? ((float) sw / sh) : (16f / 9f);
+
+        if (id.contains("rg477") || id.contains("rg406") || id.contains("rg405") || id.contains("rg353") || Math.abs(ar - (4f / 3f)) < 0.08f) {
+            String nm = id.contains("rg477") ? "Anbernic RG477M (4:3)" : "Portátil 4:3";
+            return new PerfilConsola(nm, 1, 2, 120, true, 0);
+        }
+        if (id.contains("rgcube") || id.contains("rg cube") || id.contains("cube") || id.contains("rgb30") || Math.abs(ar - 1f) < 0.09f) {
+            String nm = (id.contains("cube")) ? "Anbernic RG Cube (1:1)" : "Portátil 1:1";
+            return new PerfilConsola(nm, 5, 2, 60, true, 0);
+        }
+        if (id.contains("odin2") || id.contains("odin 2") || id.contains("odin")) {
+            return new PerfilConsola("AYN Odin 2 (16:9)", 2, 2, 120, true, 0);
+        }
+        if (id.contains("retroid") || id.contains("rp4") || id.contains("rp5") || id.contains("rpmini")) {
+            int am = id.contains("rpmini") ? 1 : 2;
+            return new PerfilConsola("Retroid Pocket", am, 2, 60, true, 0);
+        }
+        if (Math.abs(ar - 1.5f) < 0.06f) {
+            return new PerfilConsola("Pantalla 3:2", 4, 2, 60, true, 0);
+        }
+        if (Math.abs(ar - 1.6f) < 0.06f) {
+            return new PerfilConsola("Tablet / 16:10", 3, 0, 60, true, 0);
+        }
+        if (ar >= 1.95f) {
+            return new PerfilConsola("Smartphone", 0, 0, 60, false, 0);
+        }
+        return new PerfilConsola("Pantalla 16:9", 2, 0, 60, true, 0);
+    }
+
+    static void aplicarPerfilDetectado(Context c) {
+        PerfilConsola p = detectarConsola(c);
+        prefs(c).edit()
+                .putInt(K_ASPECT, p.aspectMode)
+                .putInt(K_TOUCH, p.touchMode)
+                .putInt(K_FPS, p.targetFps)
+                .putBoolean(K_IGNORE_SAFE, p.ignoreSafeArea)
+                .putInt(K_PAD_LAYOUT, p.padLayout)
+                .putBoolean(K_PROFILE_APPLIED, true)
+                .apply();
+        sincronizarIni(c);
     }
 
     static int visualFilter(Context c) { return Math.max(0, Math.min(FILTROS_ES.length - 1, prefs(c).getInt(K_VISUAL_FILTER, 0))); }
@@ -423,7 +814,9 @@ final class Ajustes {
                 .putInt(K_LANGUAGE, 0)
                 .putBoolean(K_FPS_COUNTER, false)
                 .putBoolean(K_MUSICA, true)
+                .putInt(K_BGM_TRACK, 0)
                 .putString(K_BSO_URI, "")
+                .putBoolean(K_AUTO_BACKUP, true)
                 .putBoolean(K_SAFE_MODE, false)
                 .apply();
         sincronizarIni(c);
@@ -451,7 +844,21 @@ final class Ajustes {
         prefs(c).edit()
                 .putInt(K_TOUCH, 0)
                 .putInt(K_PAD_LAYOUT, 0)
+                .putInt(K_TURBO_KEY, 0)
                 .putBoolean(K_VIBRACION, true)
+                .apply();
+        sincronizarIni(c);
+    }
+
+    static void restablecerExtras(Context c) {
+        prefs(c).edit()
+                .putInt(K_TURBO, 0)
+                .putBoolean(K_GOD_MODE, false)
+                .putInt(K_DMG_MULT, 0)
+                .putInt(K_XP_MULT, 0)
+                .putInt(K_GOLD_MULT, 0)
+                .putBoolean(K_INF_MP, false)
+                .putBoolean(K_INF_COMBO, false)
                 .apply();
         sincronizarIni(c);
     }
@@ -460,6 +867,7 @@ final class Ajustes {
         restablecerSistema(c);
         restablecerImagen(c);
         restablecerControles(c);
+        restablecerExtras(c);
     }
 
     private static int roundToEven(float v) {

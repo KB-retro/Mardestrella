@@ -73,6 +73,13 @@ public final class ApkZipPatcher {
         WEM_BASE + "70369920.wem",   // SoS-Title Screen 140 1barIntro 4.wav
     };
     private static final String MOON_WEM_PATH = WEM_BASE + "621347577.wem";
+    private static final String[][] BGM_TRACKS = {
+        { WEM_BASE + "367955830.wem", "bgm_title.ogg",      "Solsticio" },  // SolsticeWarriors_136_Loop
+        { WEM_BASE + "621347577.wem", "bgm_title_moon.ogg", "Luna" },       // Mooncradle_Loop_137
+        { WEM_BASE + "925385140.wem", "bgm_coral.ogg",      "Coral" },      // Coral Cascades - Day SNES
+        { WEM_BASE + "290842287.wem", "bgm_brisk.ogg",      "Brisk" },      // Brisk_DAY_138_68
+        { WEM_BASE + "156601329.wem", "bgm_serai.ogg",      "Seraï" },      // Serai's theme SNES Loop
+    };
 
     public interface ProgressListener {
         void onProgress(String stage, int percent);
@@ -211,35 +218,49 @@ public final class ApkZipPatcher {
             outCd.add(writeNewEntry(chOut, "assets/mardestrella/" + fn, data, !store));
         }
 
-        // BYO title music extraction (Wwise .wem -> Ogg Vorbis STORED)
+        // BYO launcher music extraction (5 looping Wwise .wem -> Ogg Vorbis STORED)
         boolean bgmExtracted = false;
         String bgmSummary = "no encontrada en el APK";
-        if (progress != null) progress.onProgress("Extrayendo música del título (BYO)…", 86);
+        if (progress != null) progress.onProgress("Extrayendo pistas de música (BYO)…", 86);
         try {
             byte[] codebooks = payload.readBytes("packed_codebooks_aoTuV_603.bin");
-            String chosenTitle = null;
-            for (String cand : TITLE_WEM_CANDIDATES) {
-                Entry we = entryMap.get(cand);
-                if (we != null) {
+            List<String> extractedNames = new ArrayList<>();
+            boolean hasPrimary = false;
+            for (String[] tr : BGM_TRACKS) {
+                Entry we = entryMap.get(tr[0]);
+                if (we == null) continue;
+                try {
                     byte[] wem = readEntryBytes(chIn, we);
                     byte[] ogg = WemToOgg.convert(wem, codebooks);
-                    outCd.add(writeNewEntry(chOut, "assets/mardestrella/bgm_title.ogg", ogg, false));
+                    outCd.add(writeNewEntry(chOut, "assets/mardestrella/" + tr[1], ogg, false));
+                    extractedNames.add(tr[2]);
                     bgmExtracted = true;
-                    chosenTitle = cand;
-                    bgmSummary = cand.substring(cand.lastIndexOf('/') + 1);
-                    break;
-                }
+                    if ("bgm_title.ogg".equals(tr[1])) hasPrimary = true;
+                } catch (Throwable ignored) {}
             }
-            if (chosenTitle != null && !MOON_WEM_PATH.equals(chosenTitle)) {
-                Entry moon = entryMap.get(MOON_WEM_PATH);
-                if (moon != null) {
+            if (!hasPrimary) {
+                for (String cand : TITLE_WEM_CANDIDATES) {
+                    Entry we = entryMap.get(cand);
+                    if (we == null) continue;
                     try {
-                        byte[] wem = readEntryBytes(chIn, moon);
+                        byte[] wem = readEntryBytes(chIn, we);
                         byte[] ogg = WemToOgg.convert(wem, codebooks);
-                        outCd.add(writeNewEntry(chOut, "assets/mardestrella/bgm_title_moon.ogg", ogg, false));
-                        bgmSummary += " + Luna";
+                        outCd.add(writeNewEntry(chOut, "assets/mardestrella/bgm_title.ogg", ogg, false));
+                        extractedNames.add(0, cand.substring(cand.lastIndexOf('/') + 1));
+                        bgmExtracted = true;
+                        break;
                     } catch (Throwable ignored) {}
                 }
+            }
+            if (!extractedNames.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                sb.append(extractedNames.size()).append(extractedNames.size() == 1 ? " pista (" : " pistas (");
+                for (int i = 0; i < extractedNames.size(); i++) {
+                    if (i > 0) sb.append(", ");
+                    sb.append(extractedNames.get(i));
+                }
+                sb.append(')');
+                bgmSummary = sb.toString();
             }
         } catch (Throwable t) {
             bgmSummary = "omitida (" + t.getMessage() + ")";

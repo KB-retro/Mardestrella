@@ -345,10 +345,14 @@ public class LanzadorActivity extends Activity {
         }
         if (estado != null && ultimo >= 0 && ultimo < NOMBRES.length) {
             if (ultimo == 1) {
-                java.io.File sav = Ajustes.buscarArchivoRanura(this, 0);
-                if (sav != null) {
-                    String f = Ajustes.fechaArchivo(sav);
-                    estado.setText(Idioma.t(this, "Inicio rápido") + (f.isEmpty() ? "" : " · " + f));
+                if (Ajustes.tienePartidasGuardadas(this)) {
+                    String resumen = Ajustes.leerResumenRanura(this, 0);
+                    if (!resumen.isEmpty()) {
+                        estado.setText(Idioma.t(this, "Inicio rápido") + "  ·  " + resumen);
+                    } else {
+                        String f = Ajustes.fechaArchivo(Ajustes.buscarArchivoRanura(this, 0));
+                        estado.setText(Idioma.t(this, "Inicio rápido") + (f.isEmpty() ? "" : " · " + f));
+                    }
                 } else {
                     estado.setText(Idioma.t(this, "Inicio rápido (sin partidas)"));
                 }

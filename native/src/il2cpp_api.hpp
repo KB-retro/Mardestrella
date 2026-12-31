@@ -34,6 +34,11 @@ struct Exports {
     const uint16_t* (*string_chars)(String* str) = nullptr;
     void* (*thread_attach)(Domain* domain) = nullptr;
     void (*thread_detach)(void* thread) = nullptr;
+    // Optional helpers (loaded if exported, do not fail Load() if missing)
+    Class* (*class_get_parent)(Class* klass) = nullptr;
+    int (*field_get_flags)(Field* field) = nullptr;
+    void (*field_static_get_value)(Field* field, void* value) = nullptr;
+    void (*field_static_set_value)(Field* field, void* value) = nullptr;
 };
 
 inline Exports g{};
@@ -55,6 +60,11 @@ inline bool Load(void* handle) {
     g.string_chars = reinterpret_cast<decltype(g.string_chars)>(sym("il2cpp_string_chars"));
     g.thread_attach = reinterpret_cast<decltype(g.thread_attach)>(sym("il2cpp_thread_attach"));
     g.thread_detach = reinterpret_cast<decltype(g.thread_detach)>(sym("il2cpp_thread_detach"));
+    // Optional
+    g.class_get_parent = reinterpret_cast<decltype(g.class_get_parent)>(sym("il2cpp_class_get_parent"));
+    g.field_get_flags = reinterpret_cast<decltype(g.field_get_flags)>(sym("il2cpp_field_get_flags"));
+    g.field_static_get_value = reinterpret_cast<decltype(g.field_static_get_value)>(sym("il2cpp_field_static_get_value"));
+    g.field_static_set_value = reinterpret_cast<decltype(g.field_static_set_value)>(sym("il2cpp_field_static_set_value"));
 
     return g.domain_get && g.domain_get_assemblies && g.assembly_get_image &&
            g.class_from_name && g.class_get_method_from_name &&
@@ -93,6 +103,25 @@ inline bool FindFieldOffset(Class* klass, const char* name, std::size_t& outOffs
     if (!f) return false;
     outOffset = g.field_get_offset(f);
     return true;
+}
+
+inline bool IsFieldStatic(Field* f) {
+    return f && g.field_get_flags && (g.field_get_flags(f) & 0x0010) != 0;
+}
+
+inline void* GetManagerInstance(Class* managerCls) {
+    if (!managerCls || !g.class_get_field_from_name || !g.field_static_get_value) return nullptr;
+    Class* cur = managerCls;
+    for (int depth = 0; depth < 3 && cur; ++depth) {
+        Field* f = g.class_get_field_from_name(cur, "instance");
+        if (f && IsFieldStatic(f)) {
+            void* out = nullptr;
+            g.field_static_get_value(f, &out);
+            return out;
+        }
+        cur = g.class_get_parent ? g.class_get_parent(cur) : nullptr;
+    }
+    return nullptr;
 }
 
 inline bool IsInstanceOf(Object* obj, Class* target) {

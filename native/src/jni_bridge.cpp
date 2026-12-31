@@ -11,6 +11,7 @@ namespace hooks {
 void InstallCrashHandler(const std::string& logPath, const std::string& tracePath);
 void Start();
 std::string Status();
+std::string GameStats();
 }
 
 namespace {
@@ -195,6 +196,48 @@ JNIEXPORT void JNICALL
 Java_es_kbretro_mardestrella_MardestrellaBridge_nativeQuickLoadInGame(JNIEnv*, jclass, jint slot) {
     config::g.pendingInGameLoadSlot.store(slot, std::memory_order_release);
     LOGI("Queued in-game load slot=%d", slot);
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeApplyExtras(
+    JNIEnv*, jclass,
+    jint turboMode,
+    jint damageMult,
+    jint xpMult,
+    jint goldMult,
+    jboolean godMode,
+    jboolean infiniteMp,
+    jboolean infiniteComboUlt) {
+    config::ApplyExtras(
+        turboMode,
+        damageMult,
+        xpMult,
+        goldMult,
+        godMode == JNI_TRUE,
+        infiniteMp == JNI_TRUE,
+        infiniteComboUlt == JNI_TRUE
+    );
+    LOGI("Extras updated live: turbo=%d dmg=%d xp=%d gold=%d god=%d infMP=%d infCombo=%d",
+         turboMode, damageMult, xpMult, goldMult,
+         godMode ? 1 : 0, infiniteMp ? 1 : 0, infiniteComboUlt ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeHealParty(JNIEnv*, jclass) {
+    config::g.pendingHealParty.store(true, std::memory_order_release);
+    LOGI("Queued party full heal");
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeSetDifficulty(JNIEnv*, jclass, jint mode) {
+    config::g.pendingDifficulty.store(mode, std::memory_order_release);
+    LOGI("Queued difficulty/relic mode=%d", mode);
+}
+
+JNIEXPORT jstring JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeGetGameStats(JNIEnv* env, jclass) {
+    const std::string stats = hooks::GameStats();
+    return env->NewStringUTF(stats.c_str());
 }
 
 } // extern "C"

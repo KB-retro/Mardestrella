@@ -20,6 +20,9 @@ final class MusicaLanzador {
     private static final String[] DEFAULT_ASSETS = {
         Estilo.ASSETS_DIR + "bgm_title.ogg",
         Estilo.ASSETS_DIR + "bgm_title_moon.ogg",
+        Estilo.ASSETS_DIR + "bgm_coral.ogg",
+        Estilo.ASSETS_DIR + "bgm_brisk.ogg",
+        Estilo.ASSETS_DIR + "bgm_serai.ogg",
     };
 
     private static MediaPlayer player;
@@ -29,11 +32,21 @@ final class MusicaLanzador {
 
     private MusicaLanzador() {}
 
+    private static boolean existeAsset(Context c, String path) {
+        try (AssetFileDescriptor afd = c.getAssets().openFd(path)) {
+            return afd.getLength() > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static String encontrarAssetJuego(Context c) {
+        int idx = Math.max(0, Math.min(DEFAULT_ASSETS.length - 1, Ajustes.bgmTrack(c)));
+        if (existeAsset(c, DEFAULT_ASSETS[idx])) {
+            return DEFAULT_ASSETS[idx];
+        }
         for (String path : DEFAULT_ASSETS) {
-            try (AssetFileDescriptor afd = c.getAssets().openFd(path)) {
-                if (afd.getLength() > 0) return path;
-            } catch (Throwable ignored) {}
+            if (existeAsset(c, path)) return path;
         }
         return null;
     }

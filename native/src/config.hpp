@@ -30,6 +30,16 @@ struct ModConfig {
     std::atomic<int> pendingQuickLoad{-1};       // -1=none, 0=latest/auto, 1..9=slot 0..8
     std::atomic<int> pendingSaveSlot{-2};        // -2=none, -1=autosave/current, 0..8=target slot
     std::atomic<int> pendingInGameLoadSlot{-1};  // -1=none, 0=latest/auto, 1..9=slot 0..8
+    // v1.0.10 extras: turbo & optional cheats
+    std::atomic<int> turboMode{0};               // 0=1.0x, 1=1.5x, 2=2.0x, 3=3.0x
+    std::atomic<int> damageMult{0};              // 0=1x, 1=2x, 2=4x, 3=9999
+    std::atomic<int> xpMult{0};                  // 0=1x, 1=2x, 2=4x
+    std::atomic<int> goldMult{0};                // 0=1x, 1=2x, 2=4x
+    std::atomic<bool> godMode{false};
+    std::atomic<bool> infiniteMp{false};
+    std::atomic<bool> infiniteComboUlt{false};
+    std::atomic<bool> pendingHealParty{false};
+    std::atomic<int> pendingDifficulty{-1};      // -1=none, 0=Easy/Story, 1=Normal, 2=Hard, 3=DisableAllRelics
     std::atomic<uint32_t> generation{1};
 };
 
@@ -44,6 +54,15 @@ inline float ResScaleValue() {
     return 1.0f;
 }
 
+inline float TurboScale() {
+    switch (g.turboMode.load(std::memory_order_relaxed)) {
+        case 1: return 1.5f;
+        case 2: return 2.0f;
+        case 3: return 3.0f;
+        default: return 1.0f;
+    }
+}
+
 inline std::string ErrorLogPath() {
     if (g_iniPath.empty()) return {};
     const auto slash = g_iniPath.find_last_of('/');
@@ -56,6 +75,13 @@ inline std::string TraceLogPath() {
     const auto slash = g_iniPath.find_last_of('/');
     if (slash == std::string::npos) return "mardestrella_trace.txt";
     return g_iniPath.substr(0, slash + 1) + "mardestrella_trace.txt";
+}
+
+inline std::string SlotsCachePath() {
+    if (g_iniPath.empty()) return {};
+    const auto slash = g_iniPath.find_last_of('/');
+    if (slash == std::string::npos) return "mardestrella_slots.txt";
+    return g_iniPath.substr(0, slash + 1) + "mardestrella_slots.txt";
 }
 
 inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
@@ -77,6 +103,17 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
     g.sharpness.store(std::clamp(sharpness, 0, 2), std::memory_order_relaxed);
     g.resScaleIdx.store(std::clamp(resScaleIdx, 0, 4), std::memory_order_relaxed);
     g.generation.fetch_add(1, std::memory_order_release);
+}
+
+inline void ApplyExtras(int turboMode, int damageMult, int xpMult, int goldMult,
+                        bool godMode, bool infiniteMp, bool infiniteComboUlt) {
+    g.turboMode.store(std::clamp(turboMode, 0, 3), std::memory_order_relaxed);
+    g.damageMult.store(std::clamp(damageMult, 0, 3), std::memory_order_relaxed);
+    g.xpMult.store(std::clamp(xpMult, 0, 2), std::memory_order_relaxed);
+    g.goldMult.store(std::clamp(goldMult, 0, 2), std::memory_order_relaxed);
+    g.godMode.store(godMode, std::memory_order_relaxed);
+    g.infiniteMp.store(infiniteMp, std::memory_order_relaxed);
+    g.infiniteComboUlt.store(infiniteComboUlt, std::memory_order_relaxed);
 }
 
 inline std::string Trim(std::string s) {
@@ -105,6 +142,14 @@ inline void LoadIni(const std::string& path) {
     int sharpness = g.sharpness.load();
     int resScaleIdx = g.resScaleIdx.load();
 
+    int turboMode = g.turboMode.load();
+    int damageMult = g.damageMult.load();
+    int xpMult = g.xpMult.load();
+    int goldMult = g.goldMult.load();
+    bool godMode = g.godMode.load();
+    bool infiniteMp = g.infiniteMp.load();
+    bool infiniteComboUlt = g.infiniteComboUlt.load();
+
     std::string line;
     while (std::getline(in, line)) {
         line = Trim(line);
@@ -128,12 +173,20 @@ inline void LoadIni(const std::string& path) {
         else if (k == "upscalerMode") upscalerMode = iv;
         else if (k == "sharpness") sharpness = iv;
         else if (k == "resScaleIdx") resScaleIdx = iv;
+        else if (k == "turboMode") turboMode = iv;
+        else if (k == "damageMult") damageMult = iv;
+        else if (k == "xpMult") xpMult = iv;
+        else if (k == "goldMult") goldMult = iv;
+        else if (k == "godMode") godMode = bv;
+        else if (k == "infiniteMp") infiniteMp = bv;
+        else if (k == "infiniteComboUlt") infiniteComboUlt = bv;
         else if (k == "quickLoadSlot" && iv >= 0) {
             g.pendingQuickLoad.store(std::clamp(iv, 0, 9), std::memory_order_release);
         }
     }
     ApplyValues(aspectMode, fovX100, hideBars, ignoreSafe, stretch, fps, touch,
                 visualFilter, crtEnabled, ditherEnabled, upscalerMode, sharpness, resScaleIdx);
+    ApplyExtras(turboMode, damageMult, xpMult, goldMult, godMode, infiniteMp, infiniteComboUlt);
 }
 
 } // namespace config

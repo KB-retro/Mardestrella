@@ -169,6 +169,58 @@ final class Idioma {
         EN.put("Copia importada correctamente.", "Backup imported successfully.");
         EN.put("Error al exportar la copia.", "Failed to export backup.");
         EN.put("Error al importar la copia.", "Failed to import backup.");
+
+        // v1.0.10: Turbo, Música, Auto-backup, Perfil, Trucos y Estadísticas
+        EN.put("Extras", "Extras");
+        EN.put("Velocidad Turbo", "Turbo speed");
+        EN.put("Atajo Turbo", "Turbo hotkey");
+        EN.put("1x (Normal)", "1x (Normal)");
+        EN.put("1.5x (Rápido)", "1.5x (Fast)");
+        EN.put("2x (Turbo)", "2x (Turbo)");
+        EN.put("3x (Ultra)", "3x (Ultra)");
+        EN.put("Desactivado", "Disabled");
+        EN.put("L3 (Stick Izq.)", "L3 (Left Stick)");
+        EN.put("R3 (Stick Der.)", "R3 (Right Stick)");
+        EN.put("Pista de música", "Music track");
+        EN.put("Guerreros del Solsticio", "Solstice Warriors");
+        EN.put("Cuna de Luna (Mooncradle)", "Mooncradle");
+        EN.put("Cascadas de Coral", "Coral Cascades");
+        EN.put("Puerto de Brisk", "Brisk Port");
+        EN.put("Tema de Seraï", "Seraï's Theme");
+        EN.put("Auto-backup al salir", "Auto-backup on exit");
+        EN.put("Auto-backup", "Auto-backup");
+        EN.put("Sin copia", "No backup");
+        EN.put("⚡  Restaurar copia automática", "⚡  Restore auto-backup");
+        EN.put("⚡  Crear copia automática ahora", "⚡  Create auto-backup now");
+        EN.put("Copia automática restaurada.", "Auto-backup restored.");
+        EN.put("Copia automática creada.", "Auto-backup created.");
+        EN.put("No hay copia automática todavía.", "No auto-backup exists yet.");
+        EN.put("Error al restaurar la copia automática.", "Failed to restore auto-backup.");
+        EN.put("📱  Aplicar perfil detectado", "📱  Apply detected profile");
+        EN.put("Perfil aplicado:", "Profile applied:");
+        EN.put("★  Trucos y ayudas", "★  Cheats & assists");
+        EN.put("🏆  Estadísticas y logros", "🏆  Stats & achievements");
+        EN.put("♥  Curar grupo al 100% (HP y MP)", "♥  Full heal party (HP & MP)");
+        EN.put("Invencibilidad (Sin daño)", "Invincibility (No damage)");
+        EN.put("Multiplicador de daño", "Damage multiplier");
+        EN.put("Multiplicador de EXP", "XP multiplier");
+        EN.put("Multiplicador de Oro", "Gold multiplier");
+        EN.put("9999 (Un golpe)", "9999 (One-hit)");
+        EN.put("MP infinito", "Infinite MP");
+        EN.put("Combo y Definitiva infinitos", "Infinite Combo & Ultimate");
+        EN.put("Reliquias / Dificultad", "Relics / Difficulty");
+        EN.put("Historia (Fácil)", "Story (Easy)");
+        EN.put("Normal", "Normal");
+        EN.put("Difícil", "Hard");
+        EN.put("Quitar reliquias", "Disable all relics");
+        EN.put("↺  Restablecer trucos y Turbo", "↺  Reset cheats & Turbo");
+        EN.put("Zona actual", "Current zone");
+        EN.put("Nivel del grupo", "Party level");
+        EN.put("Tiempo jugado", "Play time");
+        EN.put("Guardados / Derrotas", "Saves / Deaths");
+        EN.put("Logros desbloqueados", "Achievements unlocked");
+        EN.put("Consola detectada", "Detected device");
+        EN.put("Resolución / Turbo", "Resolution / Turbo");
     }
 
     private Idioma() {}

@@ -92,20 +92,56 @@ public class BackupActivity extends Activity {
         });
         Estilo.foco(btnImp, 8, () -> filaIndice = 1);
 
+        String autoFecha = Ajustes.fechaAutoBackup(this);
+        String txtRestoreAuto = Idioma.t(this, "⚡  Restaurar copia automática")
+                + (autoFecha.isEmpty() ? "" : ("  (" + autoFecha + ")"));
+        Button btnAutoRestore = Estilo.boton(this, txtRestoreAuto, false);
+        btnAutoRestore.setOnClickListener(v -> {
+            filaIndice = 2;
+            enfocarActual();
+            int n = Ajustes.restaurarAutoBackup(this);
+            if (n > 0) {
+                estado.setText(Idioma.t(this, "Copia automática restaurada.") + " (" + n + ")");
+            } else if (n == 0) {
+                estado.setText(Idioma.t(this, "No hay copia automática todavía."));
+            } else {
+                estado.setText(Idioma.t(this, "Error al restaurar la copia automática."));
+            }
+        });
+        Estilo.foco(btnAutoRestore, 8, () -> filaIndice = 2);
+
+        Button btnAutoSave = Estilo.boton(this, Idioma.t(this, "⚡  Crear copia automática ahora"), false);
+        btnAutoSave.setOnClickListener(v -> {
+            filaIndice = 3;
+            enfocarActual();
+            int n = Ajustes.crearAutoBackup(this);
+            if (n > 0) {
+                String f = Ajustes.fechaAutoBackup(this);
+                btnAutoRestore.setText(Idioma.t(this, "⚡  Restaurar copia automática")
+                        + (f.isEmpty() ? "" : ("  (" + f + ")")));
+                estado.setText(Idioma.t(this, "Copia automática creada.") + " (" + n + ")");
+            } else {
+                estado.setText(Idioma.t(this, "No se encontraron partidas en el almacenamiento de la app."));
+            }
+        });
+        Estilo.foco(btnAutoSave, 8, () -> filaIndice = 3);
+
         Button btnVolver = Estilo.boton(this, Idioma.t(this, "Volver"), false);
         btnVolver.setOnClickListener(v -> {
-            filaIndice = 2;
+            filaIndice = 4;
             enfocarActual();
             finish();
         });
-        Estilo.foco(btnVolver, 8, () -> filaIndice = 2);
+        Estilo.foco(btnVolver, 8, () -> filaIndice = 4);
 
-        botones = new Button[] { btnExp, btnImp, btnVolver };
+        botones = new Button[] { btnExp, btnImp, btnAutoRestore, btnAutoSave, btnVolver };
 
         LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(-1, -2);
-        lpBtn.setMargins(Estilo.dp(this, 10), Estilo.dp(this, 6), Estilo.dp(this, 10), Estilo.dp(this, 6));
+        lpBtn.setMargins(Estilo.dp(this, 10), Estilo.dp(this, 5), Estilo.dp(this, 10), Estilo.dp(this, 5));
         panel.addView(btnExp, lpBtn);
         panel.addView(btnImp, lpBtn);
+        panel.addView(btnAutoRestore, lpBtn);
+        panel.addView(btnAutoSave, lpBtn);
         panel.addView(btnVolver, lpBtn);
 
         int[] sz = Estilo.tamanoPanel(this, true);

@@ -55,8 +55,26 @@ public final class MardestrellaBridge {
                     Ajustes.sharpness(c),
                     Ajustes.resScale(c)
             );
+            applyExtras(c);
         } catch (Throwable t) {
             Log.e(TAG, "Error en nativeApplyConfig", t);
+        }
+    }
+
+    public static void applyExtras(Context c) {
+        if (!cargado) return;
+        try {
+            nativeApplyExtras(
+                    Ajustes.turboMode(c),
+                    Ajustes.damageMult(c),
+                    Ajustes.xpMult(c),
+                    Ajustes.goldMult(c),
+                    Ajustes.godMode(c),
+                    Ajustes.infiniteMp(c),
+                    Ajustes.infiniteComboUlt(c)
+            );
+        } catch (Throwable t) {
+            Log.e(TAG, "Error en nativeApplyExtras", t);
         }
     }
 
@@ -66,6 +84,16 @@ public final class MardestrellaBridge {
             return nativeGetStatus();
         } catch (Throwable t) {
             return "error: " + t.getMessage();
+        }
+    }
+
+    public static String gameStats() {
+        if (!cargado) return "";
+        try {
+            String s = nativeGetGameStats();
+            return s != null ? s : "";
+        } catch (Throwable t) {
+            return "";
         }
     }
 
@@ -84,6 +112,16 @@ public final class MardestrellaBridge {
         try { nativeQuickLoadInGame(slot); } catch (Throwable t) { Log.e(TAG, "Error en nativeQuickLoadInGame", t); }
     }
 
+    public static void healParty() {
+        if (!cargado) return;
+        try { nativeHealParty(); } catch (Throwable t) { Log.e(TAG, "Error en nativeHealParty", t); }
+    }
+
+    public static void setDifficulty(int mode) {
+        if (!cargado) return;
+        try { nativeSetDifficulty(mode); } catch (Throwable t) { Log.e(TAG, "Error en nativeSetDifficulty", t); }
+    }
+
     private static native void nativeInit(String configPath);
     private static native void nativeApplyConfig(
             int aspectMode,
@@ -100,8 +138,20 @@ public final class MardestrellaBridge {
             int sharpness,
             int resScaleIdx
     );
+    private static native void nativeApplyExtras(
+            int turboMode,
+            int damageMult,
+            int xpMult,
+            int goldMult,
+            boolean godMode,
+            boolean infiniteMp,
+            boolean infiniteComboUlt
+    );
     private static native String nativeGetStatus();
+    private static native String nativeGetGameStats();
     private static native void nativeSetQuickLoad(int slot);
     private static native void nativeQuickSave(int slot);
     private static native void nativeQuickLoadInGame(int slot);
+    private static native void nativeHealParty();
+    private static native void nativeSetDifficulty(int mode);
 }

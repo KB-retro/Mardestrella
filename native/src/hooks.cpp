@@ -13,7 +13,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
 #include <mutex>
 #include <pthread.h>
 #include <sstream>
@@ -127,7 +130,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.9 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.10 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -461,10 +464,399 @@ void (*origTitleSeqOnSaveLoaded)(void* self, const void* method) = nullptr;
 void (*origTitleSeqOnDestroy)(void* self, const void* method) = nullptr;
 void (*origTitleScreenUpdate)(void* self, const void* method) = nullptr;
 
+// v1.0.10: Turbo, Cheats, Heal, Difficulty/Relics, Slot Metadata & Stats Cache
+il2cpp::Class* g_clsSaveMgr = nullptr;
+il2cpp::Class* g_clsPartyMgr = nullptr;
+il2cpp::Class* g_clsRelicMgr = nullptr;
+il2cpp::Class* g_clsLevelMgr = nullptr;
+il2cpp::Class* g_clsAchMgr = nullptr;
+
+std::atomic<void*> g_charStatsMgr{nullptr};
+std::atomic<void*> g_currencyMgr{nullptr};
+std::atomic<void*> g_partyMgr{nullptr};
+std::atomic<int> g_statsFrameCounter{0};
+int g_appliedTurboMode = -1;
+std::string g_cachedStats;
+
+// Turbo (UnityEngine.Time)
+float (*fnTimeGetTimeScale)(const void* method) = nullptr;
+void (*origTimeSetTimeScale)(float value, const void* method) = nullptr;
+
+// CombatDamage offsets & hooks
+std::size_t g_offDmgFinal = 0;
+bool g_hasDmgFinal = false;
+std::size_t g_offDmgOverriden = 0;
+bool g_hasDmgOverriden = false;
+std::size_t g_offDmgOverride = 0;
+bool g_hasDmgOverride = false;
+void (*origDmgP2E)(void* self, void* attacker, void* target, const void* method) = nullptr;
+void (*origDmgE2P)(void* self, void* attacker, void* target, const void* method) = nullptr;
+void (*origDmgIncoming)(void* self, void* target, const void* method) = nullptr;
+
+// CharacterStatsManager hooks & helpers
+int32_t (*fnCharStatsGetLevel)(void* self, uint8_t includeUnspentXP, int32_t additionalXP, const void* method) = nullptr;
+void (*origCharStatsAwardXP)(void* self, int32_t amount, const void* method) = nullptr;
+void (*origCharStatsConsumeCombo)(void* self, int32_t amount, const void* method) = nullptr;
+void (*origCharStatsConsumeUlt)(void* self, const void* method) = nullptr;
+
+// CurrencyManager hooks
+void (*origCurrencyAward3)(void* self, void* currencyRef, int32_t amount, uint8_t notif, const void* method) = nullptr;
+void (*origCurrencyAward4)(void* self, void* currencyRef, int32_t amount, int32_t charId, uint8_t notif, const void* method) = nullptr;
+
+// PlayableCharacterData infinite MP
+std::size_t g_offCharCurSP = 0;
+bool g_hasCharCurSP = false;
+void (*origCharSetSP)(void* self, int32_t sp, const void* method) = nullptr;
+
+// PlayerPartyManager & RelicManager
+void (*fnPartyFullHeal)(void* self, const void* method) = nullptr;
+void (*origPartySetState)(void* self, const void* method) = nullptr;
+void (*fnRelicSetDiff)(void* self, int32_t difficulty, uint8_t updateRelics, const void* method) = nullptr;
+void (*fnRelicDisableAll)(void* self, const void* method) = nullptr;
+
+// SaveGameSlot / PartyData / ProgressionSaveData / CheckpointData / LevelReference offsets
+std::size_t g_offSlotEmpty = 0;
+bool g_hasSlotEmpty = false;
+std::size_t g_offSlotParty = 0;
+bool g_hasSlotParty = false;
+std::size_t g_offSlotProg = 0;
+bool g_hasSlotProg = false;
+std::size_t g_offSlotCp = 0;
+bool g_hasSlotCp = false;
+
+std::size_t g_offPartyLevel = 0;
+bool g_hasPartyLevel = false;
+std::size_t g_offPartyXP = 0;
+bool g_hasPartyXP = false;
+
+std::size_t g_offProgPlayTime = 0;
+bool g_hasProgPlayTime = false;
+std::size_t g_offProgSaveCount = 0;
+bool g_hasProgSaveCount = false;
+std::size_t g_offProgDeathCount = 0;
+bool g_hasProgDeathCount = false;
+
+std::size_t g_offCpLevel = 0;
+bool g_hasCpLevel = false;
+std::size_t g_offLevelRefGuid = 0;
+bool g_hasLevelRefGuid = false;
+
+bool IsHexGuid(const std::string& s) {
+    if (s.size() == 32 || s.size() == 36) {
+        for (char c : s) {
+            bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '-';
+            if (!hex) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+std::string PrettifyZone(const std::string& raw) {
+    if (raw.empty() || IsHexGuid(raw)) return {};
+    std::string out;
+    out.reserve(raw.size());
+    for (char c : raw) {
+        if (c == '_' || c == '-') out.push_back(' ');
+        else out.push_back(c);
+    }
+    return out;
+}
+
+std::string FormatPlayTime(double seconds) {
+    if (!(seconds > 0.0) || seconds > 36000000.0) return {};
+    const int64_t totalMin = static_cast<int64_t>(seconds / 60.0);
+    const int64_t hrs = totalMin / 60;
+    const int64_t mins = totalMin % 60;
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%02lldh %02lldm",
+                  static_cast<long long>(hrs), static_cast<long long>(mins));
+    return std::string(buf);
+}
+
+void ReadSlotSummary(void* slot, int& outLevel, int& outXp, double& outPlayTime,
+                     uint32_t& outSaves, uint32_t& outDeaths, std::string& outZone, std::string& outSummary) {
+    outLevel = 0;
+    outXp = 0;
+    outPlayTime = 0.0;
+    outSaves = 0;
+    outDeaths = 0;
+    outZone.clear();
+    outSummary.clear();
+    if (!slot) return;
+    if (g_hasSlotEmpty && FieldAt<uint8_t>(slot, g_offSlotEmpty) != 0) return;
+
+    if (g_hasSlotParty) {
+        void* pd = FieldAt<void*>(slot, g_offSlotParty);
+        if (pd) {
+            if (g_hasPartyLevel) outLevel = FieldAt<int32_t>(pd, g_offPartyLevel);
+            if (g_hasPartyXP) outXp = FieldAt<int32_t>(pd, g_offPartyXP);
+        }
+    }
+    if (g_hasSlotProg) {
+        void* pr = FieldAt<void*>(slot, g_offSlotProg);
+        if (pr) {
+            if (g_hasProgPlayTime) outPlayTime = FieldAt<double>(pr, g_offProgPlayTime);
+            if (g_hasProgSaveCount) outSaves = FieldAt<uint32_t>(pr, g_offProgSaveCount);
+            if (g_hasProgDeathCount) outDeaths = FieldAt<uint32_t>(pr, g_offProgDeathCount);
+        }
+    }
+    if (g_hasSlotCp && g_hasCpLevel && g_hasLevelRefGuid && g_offCpLevel >= 0x10 && g_offLevelRefGuid >= 0x10) {
+        const std::size_t off = g_offSlotCp + (g_offCpLevel - 0x10) + (g_offLevelRefGuid - 0x10);
+        auto* str = FieldAt<il2cpp::String*>(slot, off);
+        if (str) {
+            outZone = PrettifyZone(il2cpp::StringToUtf8(str));
+        }
+    }
+
+    std::ostringstream oss;
+    if (outLevel > 0 && outLevel < 999) {
+        oss << "Nv." << outLevel;
+    }
+    const std::string pt = FormatPlayTime(outPlayTime);
+    if (!pt.empty()) {
+        if (oss.tellp() > 0) oss << " · ";
+        oss << pt;
+    }
+    if (!outZone.empty()) {
+        if (oss.tellp() > 0) oss << " · ";
+        oss << outZone;
+    }
+    outSummary = oss.str();
+}
+
+void RefreshSlotsAndStatsCache() {
+    void* sm = g_saveManager.load(std::memory_order_relaxed);
+    if (!IsUnityObjectAlive(sm) && g_clsSaveMgr) {
+        sm = il2cpp::GetManagerInstance(g_clsSaveMgr);
+        if (IsUnityObjectAlive(sm)) g_saveManager.store(sm, std::memory_order_relaxed);
+    }
+
+    int liveLevel = 0, liveXp = 0;
+    double livePlayTime = 0.0;
+    uint32_t liveSaves = 0, liveDeaths = 0;
+    std::string liveZone;
+
+    std::ostringstream fileOut;
+    if (IsUnityObjectAlive(sm)) {
+        for (int i = 0; i <= 4; ++i) {
+            void* slot = nullptr;
+            if (i == 0 && fnSaveMgrGetMostRecent) {
+                slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
+            } else if (i >= 1 && fnSaveMgrGetSlot) {
+                slot = fnSaveMgrGetSlot(sm, i - 1, nullptr);
+            }
+            if (!slot) continue;
+            int lv = 0, xp = 0;
+            double pt = 0.0;
+            uint32_t sv = 0, dt = 0;
+            std::string zn, sum;
+            ReadSlotSummary(slot, lv, xp, pt, sv, dt, zn, sum);
+            if (!sum.empty()) {
+                fileOut << "slot" << i << "=" << sum << "\n";
+            }
+            if (i == 0) {
+                liveLevel = lv;
+                liveXp = xp;
+                livePlayTime = pt;
+                liveSaves = sv;
+                liveDeaths = dt;
+                liveZone = zn;
+            }
+        }
+    }
+
+    void* csm = g_charStatsMgr.load(std::memory_order_relaxed);
+    if (IsUnityObjectAlive(csm) && fnCharStatsGetLevel) {
+        const int32_t curLv = fnCharStatsGetLevel(csm, 0, 0, nullptr);
+        if (curLv > 0 && curLv < 999) liveLevel = curLv;
+    }
+
+    std::ostringstream st;
+    st << "level=" << liveLevel << "\n";
+    st << "xp=" << liveXp << "\n";
+    st << "playTime=" << FormatPlayTime(livePlayTime) << "\n";
+    st << "zone=" << liveZone << "\n";
+    st << "saves=" << liveSaves << "\n";
+    st << "deaths=" << liveDeaths << "\n";
+    st << "hooks=" << g_hookCount.load(std::memory_order_relaxed) << "\n";
+    st << "turbo=" << std::fixed << std::setprecision(1) << config::TurboScale() << "x\n";
+
+    const std::string statsStr = st.str();
+    {
+        std::lock_guard<std::mutex> lk(g_stateMutex);
+        g_cachedStats = statsStr;
+    }
+
+    const std::string path = config::SlotsCachePath();
+    if (!path.empty()) {
+        std::string content = fileOut.str();
+        if (!content.empty()) {
+            content += "stats_level=" + std::to_string(liveLevel) + "\n";
+            content += "stats_time=" + FormatPlayTime(livePlayTime) + "\n";
+            content += "stats_saves=" + std::to_string(liveSaves) + "\n";
+            content += "stats_deaths=" + std::to_string(liveDeaths) + "\n";
+            content += "stats_zone=" + liveZone + "\n";
+            std::ofstream out(path, std::ios::trunc);
+            if (out.is_open()) {
+                out << content;
+            }
+        }
+    }
+}
+
+void HookTimeSetTimeScale(float value, const void* method) {
+    if (value <= 0.05f) {
+        origTimeSetTimeScale(value, method);
+        return;
+    }
+    const float mult = config::TurboScale();
+    const float scaled = std::min(4.0f, value * mult);
+    origTimeSetTimeScale(scaled, method);
+}
+
+void ApplyTurboIfNeeded() {
+    if (!origTimeSetTimeScale) return;
+    const int mode = config::g.turboMode.load(std::memory_order_relaxed);
+    if (mode == g_appliedTurboMode) return;
+    const float cur = fnTimeGetTimeScale ? fnTimeGetTimeScale(nullptr) : 1.0f;
+    if (cur > 0.05f) {
+        g_appliedTurboMode = mode;
+        origTimeSetTimeScale(config::TurboScale(), nullptr);
+        LOGI("Applied turbo timeScale=%.2fx (mode=%d)", config::TurboScale(), mode);
+    }
+}
+
+void HookDmgP2E(void* self, void* attacker, void* target, const void* method) {
+    origDmgP2E(self, attacker, target, method);
+    if (!self || !g_hasDmgFinal) return;
+    const int mult = config::g.damageMult.load(std::memory_order_relaxed);
+    if (mult <= 0) return;
+    int32_t& dmg = FieldAt<int32_t>(self, g_offDmgFinal);
+    if (dmg <= 0) return;
+    if (mult == 3) {
+        dmg = 9999;
+    } else {
+        const int64_t factor = (mult == 1) ? 2 : 4;
+        dmg = static_cast<int32_t>(std::min<int64_t>(99999, static_cast<int64_t>(dmg) * factor));
+    }
+}
+
+void ZeroIncomingDamage(void* self) {
+    if (!self || !config::g.godMode.load(std::memory_order_relaxed)) return;
+    if (g_hasDmgFinal) FieldAt<int32_t>(self, g_offDmgFinal) = 0;
+    if (g_hasDmgOverriden && g_hasDmgOverride) {
+        FieldAt<uint8_t>(self, g_offDmgOverriden) = 1;
+        FieldAt<int32_t>(self, g_offDmgOverride) = 0;
+    }
+}
+
+void HookDmgE2P(void* self, void* attacker, void* target, const void* method) {
+    origDmgE2P(self, attacker, target, method);
+    ZeroIncomingDamage(self);
+}
+
+void HookDmgIncoming(void* self, void* target, const void* method) {
+    origDmgIncoming(self, target, method);
+    ZeroIncomingDamage(self);
+}
+
+void HookCharStatsAwardXP(void* self, int32_t amount, const void* method) {
+    if (self) g_charStatsMgr.store(self, std::memory_order_relaxed);
+    const int m = config::g.xpMult.load(std::memory_order_relaxed);
+    if (amount > 0 && m > 0) {
+        const int64_t factor = (m == 1) ? 2 : 4;
+        amount = static_cast<int32_t>(std::min<int64_t>(9999999, static_cast<int64_t>(amount) * factor));
+    }
+    origCharStatsAwardXP(self, amount, method);
+}
+
+void HookCharStatsConsumeCombo(void* self, int32_t amount, const void* method) {
+    if (self) g_charStatsMgr.store(self, std::memory_order_relaxed);
+    if (config::g.infiniteComboUlt.load(std::memory_order_relaxed)) return;
+    origCharStatsConsumeCombo(self, amount, method);
+}
+
+void HookCharStatsConsumeUlt(void* self, const void* method) {
+    if (self) g_charStatsMgr.store(self, std::memory_order_relaxed);
+    if (config::g.infiniteComboUlt.load(std::memory_order_relaxed)) return;
+    origCharStatsConsumeUlt(self, method);
+}
+
+void HookCurrencyAward3(void* self, void* currencyRef, int32_t amount, uint8_t notif, const void* method) {
+    if (self) g_currencyMgr.store(self, std::memory_order_relaxed);
+    const int m = config::g.goldMult.load(std::memory_order_relaxed);
+    if (amount > 0 && m > 0) {
+        const int64_t factor = (m == 1) ? 2 : 4;
+        amount = static_cast<int32_t>(std::min<int64_t>(999999, static_cast<int64_t>(amount) * factor));
+    }
+    origCurrencyAward3(self, currencyRef, amount, notif, method);
+}
+
+void HookCurrencyAward4(void* self, void* currencyRef, int32_t amount, int32_t charId, uint8_t notif, const void* method) {
+    if (self) g_currencyMgr.store(self, std::memory_order_relaxed);
+    const int m = config::g.goldMult.load(std::memory_order_relaxed);
+    if (amount > 0 && m > 0) {
+        const int64_t factor = (m == 1) ? 2 : 4;
+        amount = static_cast<int32_t>(std::min<int64_t>(999999, static_cast<int64_t>(amount) * factor));
+    }
+    origCurrencyAward4(self, currencyRef, amount, charId, notif, method);
+}
+
+void HookCharSetSP(void* self, int32_t sp, const void* method) {
+    if (self && g_hasCharCurSP && config::g.infiniteMp.load(std::memory_order_relaxed)) {
+        const int32_t cur = FieldAt<int32_t>(self, g_offCharCurSP);
+        if (sp < cur) sp = cur;
+    }
+    origCharSetSP(self, sp, method);
+}
+
+void HookPartySetState(void* self, const void* method) {
+    if (self) g_partyMgr.store(self, std::memory_order_relaxed);
+    origPartySetState(self, method);
+}
+
+void ProcessCheatActions() {
+    if (config::g.pendingHealParty.exchange(false, std::memory_order_acq_rel)) {
+        void* ppm = g_partyMgr.load(std::memory_order_relaxed);
+        if (!IsUnityObjectAlive(ppm) && g_clsPartyMgr) {
+            ppm = il2cpp::GetManagerInstance(g_clsPartyMgr);
+            if (IsUnityObjectAlive(ppm)) g_partyMgr.store(ppm, std::memory_order_relaxed);
+        }
+        if (IsUnityObjectAlive(ppm) && fnPartyFullHeal) {
+            fnPartyFullHeal(ppm, nullptr);
+            jni_bridge::ShowGameToast("Grupo curado al 100% (HP y MP).");
+            LOGI("FullHealParty executed");
+        } else {
+            jni_bridge::ShowGameToast("Entra en una partida para curar al grupo.");
+        }
+    }
+
+    const int diffReq = config::g.pendingDifficulty.exchange(-1, std::memory_order_acq_rel);
+    if (diffReq >= 0) {
+        void* rm = g_clsRelicMgr ? il2cpp::GetManagerInstance(g_clsRelicMgr) : nullptr;
+        if (!IsUnityObjectAlive(rm)) {
+            jni_bridge::ShowGameToast("Entra en una partida para cambiar reliquias.");
+        } else if (diffReq == 3) {
+            if (fnRelicDisableAll) {
+                fnRelicDisableAll(rm, nullptr);
+                jni_bridge::ShowGameToast("Todas las reliquias desactivadas.");
+            }
+        } else if (fnRelicSetDiff) {
+            // EGameDifficulty: 1=Easy, 2=Normal, 3=Hard
+            const int32_t target = (diffReq == 0) ? 1 : (diffReq == 2 ? 3 : 2);
+            fnRelicSetDiff(rm, target, 1, nullptr);
+            jni_bridge::ShowGameToast(diffReq == 0 ? "Modo Historia (Reliquias fácil) activado."
+                                                   : (diffReq == 2 ? "Modo Difícil activado." : "Modo Normal activado."));
+        }
+    }
+}
+
 void HookSaveMgrOnInitDone(void* self, const void* method) {
     if (self) g_saveManager.store(self, std::memory_order_relaxed);
     origSaveMgrOnInitDone(self, method);
     g_saveDataReady.store(true, std::memory_order_release);
+    RefreshSlotsAndStatsCache();
 }
 
 void HookSaveMgrLoadData(void* self, const void* method) {
@@ -563,6 +955,7 @@ void ProcessSaveLoadRequests() {
                 void* res = fnSaveMgrSaveToSlot(sm, saveReq, nullptr);
                 ok = (res != nullptr);
             }
+            if (ok) RefreshSlotsAndStatsCache();
             jni_bridge::ShowGameToast(ok ? "Partida guardada correctamente." : "No se pudo guardar en este momento.");
             LOGI("QuickSave req=%d ok=%d", saveReq, ok ? 1 : 0);
         }
@@ -597,7 +990,13 @@ void HookMobileLateUpdate(void* self, const void* method) {
     }
     ApplyFpsIfNeeded();
     ApplyUrpSettingsIfNeeded();
+    ApplyTurboIfNeeded();
+    ProcessCheatActions();
     ProcessSaveLoadRequests();
+    if (g_statsFrameCounter.fetch_add(1, std::memory_order_relaxed) >= 150) {
+        g_statsFrameCounter.store(0, std::memory_order_relaxed);
+        RefreshSlotsAndStatsCache();
+    }
     if (self) {
         if (g_hasMobileMinAR) FieldAt<Vec2>(self, g_offMobileMinAR) = {1.0f, 2.0f};
         if (g_hasMobileMaxAR) FieldAt<Vec2>(self, g_offMobileMaxAR) = {4.0f, 1.0f};
@@ -966,6 +1365,69 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "Update", 0), HookTitleScreenUpdate, &origTitleScreenUpdate, "TitleScreen.Update");
     }
 
+    // 12. v1.0.10: Turbo, Cheats, Heal, Difficulty/Relics, Save Slot Metadata & Stats
+    g_clsSaveMgr = il2cpp::FindClass("", "SaveManager");
+    g_clsPartyMgr = il2cpp::FindClass("", "PlayerPartyManager");
+    g_clsRelicMgr = il2cpp::FindClass("", "RelicManager");
+    g_clsLevelMgr = il2cpp::FindClass("", "LevelManager");
+    g_clsAchMgr = il2cpp::FindClass("", "AchievementManager");
+
+    if (auto* cls = il2cpp::FindClass("UnityEngine", "Time")) {
+        fnTimeGetTimeScale = reinterpret_cast<decltype(fnTimeGetTimeScale)>(il2cpp::FindMethodPtr(cls, "get_timeScale", 0));
+        HookFn(il2cpp::FindMethodPtr(cls, "set_timeScale", 1), HookTimeSetTimeScale, &origTimeSetTimeScale, "Time.set_timeScale");
+    }
+    if (auto* cls = il2cpp::FindClass("", "CombatDamage")) {
+        g_hasDmgFinal = il2cpp::FindFieldOffset(cls, "finalDamage", g_offDmgFinal);
+        g_hasDmgOverriden = il2cpp::FindFieldOffset(cls, "damageOverriden", g_offDmgOverriden);
+        g_hasDmgOverride = il2cpp::FindFieldOffset(cls, "damageOverride", g_offDmgOverride);
+        HookFn(il2cpp::FindMethodPtr(cls, "ApplyPlayerToEnemyModifiers", 2), HookDmgP2E, &origDmgP2E, "CombatDamage.ApplyPlayerToEnemyModifiers");
+        HookFn(il2cpp::FindMethodPtr(cls, "ApplyEnemyToPlayerModifiers", 2), HookDmgE2P, &origDmgE2P, "CombatDamage.ApplyEnemyToPlayerModifiers");
+        HookFn(il2cpp::FindMethodPtr(cls, "ApplyPlayerIncomingDamageModifiers", 1), HookDmgIncoming, &origDmgIncoming, "CombatDamage.ApplyPlayerIncomingDamageModifiers");
+    }
+    if (auto* cls = il2cpp::FindClass("", "CharacterStatsManager")) {
+        fnCharStatsGetLevel = reinterpret_cast<decltype(fnCharStatsGetLevel)>(il2cpp::FindMethodPtr(cls, "GetLevel", 2));
+        HookFn(il2cpp::FindMethodPtr(cls, "AwardXP", 1), HookCharStatsAwardXP, &origCharStatsAwardXP, "CharacterStatsManager.AwardXP");
+        HookFn(il2cpp::FindMethodPtr(cls, "ConsumeComboPoints", 1), HookCharStatsConsumeCombo, &origCharStatsConsumeCombo, "CharacterStatsManager.ConsumeComboPoints");
+        HookFn(il2cpp::FindMethodPtr(cls, "ConsumeUltPoints", 0), HookCharStatsConsumeUlt, &origCharStatsConsumeUlt, "CharacterStatsManager.ConsumeUltPoints");
+    }
+    if (auto* cls = il2cpp::FindClass("", "CurrencyManager")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "AwardCurrency", 3), HookCurrencyAward3, &origCurrencyAward3, "CurrencyManager.AwardCurrency(3)");
+        HookFn(il2cpp::FindMethodPtr(cls, "AwardCurrency", 4), HookCurrencyAward4, &origCurrencyAward4, "CurrencyManager.AwardCurrency(4)");
+    }
+    if (auto* cls = il2cpp::FindClass("", "PlayableCharacterData")) {
+        g_hasCharCurSP = il2cpp::FindFieldOffset(cls, "currentSP", g_offCharCurSP);
+        HookFn(il2cpp::FindMethodPtr(cls, "SetCurrentSP", 1), HookCharSetSP, &origCharSetSP, "PlayableCharacterData.SetCurrentSP");
+    }
+    if (g_clsPartyMgr) {
+        fnPartyFullHeal = reinterpret_cast<decltype(fnPartyFullHeal)>(il2cpp::FindMethodPtr(g_clsPartyMgr, "FullHealParty", 0));
+        HookFn(il2cpp::FindMethodPtr(g_clsPartyMgr, "SetPartyState", 0), HookPartySetState, &origPartySetState, "PlayerPartyManager.SetPartyState");
+    }
+    if (g_clsRelicMgr) {
+        fnRelicSetDiff = reinterpret_cast<decltype(fnRelicSetDiff)>(il2cpp::FindMethodPtr(g_clsRelicMgr, "SetGameDifficulty", 2));
+        fnRelicDisableAll = reinterpret_cast<decltype(fnRelicDisableAll)>(il2cpp::FindMethodPtr(g_clsRelicMgr, "DisableAllRelics", 0));
+    }
+    if (auto* cls = il2cpp::FindClass("", "SaveGameSlot")) {
+        g_hasSlotEmpty = il2cpp::FindFieldOffset(cls, "empty", g_offSlotEmpty);
+        g_hasSlotParty = il2cpp::FindFieldOffset(cls, "partyProgressData", g_offSlotParty);
+        g_hasSlotProg = il2cpp::FindFieldOffset(cls, "progressionSaveData", g_offSlotProg);
+        g_hasSlotCp = il2cpp::FindFieldOffset(cls, "checkpointData", g_offSlotCp);
+    }
+    if (auto* cls = il2cpp::FindClass("", "PartyData")) {
+        g_hasPartyLevel = il2cpp::FindFieldOffset(cls, "currentLevel", g_offPartyLevel);
+        g_hasPartyXP = il2cpp::FindFieldOffset(cls, "totalXP", g_offPartyXP);
+    }
+    if (auto* cls = il2cpp::FindClass("", "ProgressionSaveData")) {
+        g_hasProgPlayTime = il2cpp::FindFieldOffset(cls, "playTime", g_offProgPlayTime);
+        g_hasProgSaveCount = il2cpp::FindFieldOffset(cls, "saveCount", g_offProgSaveCount);
+        g_hasProgDeathCount = il2cpp::FindFieldOffset(cls, "deathCount", g_offProgDeathCount);
+    }
+    if (auto* cls = il2cpp::FindClass("", "CheckpointData")) {
+        g_hasCpLevel = il2cpp::FindFieldOffset(cls, "level", g_offCpLevel);
+    }
+    if (auto* cls = il2cpp::FindClass("", "LevelReference")) {
+        g_hasLevelRefGuid = il2cpp::FindFieldOffset(cls, "levelDefinitionGuid", g_offLevelRefGuid);
+    }
+
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());
     AppendNativeTrace("native: main hooks installed");
 }
@@ -1119,8 +1581,14 @@ std::string Status() {
         << " fps=" << config::g.targetFps.load(std::memory_order_relaxed)
         << " touch=" << config::g.touchMode.load(std::memory_order_relaxed)
         << " scale=" << config::ResScaleValue()
-        << " up=" << config::g.upscalerMode.load(std::memory_order_relaxed);
+        << " up=" << config::g.upscalerMode.load(std::memory_order_relaxed)
+        << " turbo=" << config::g.turboMode.load(std::memory_order_relaxed);
     return oss.str();
+}
+
+std::string GameStats() {
+    std::lock_guard<std::mutex> lk(g_stateMutex);
+    return g_cachedStats;
 }
 
 } // namespace hooks
