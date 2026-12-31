@@ -54,8 +54,8 @@ public class BackupActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         panel.setBackground(Estilo.panel(this));
-        panel.setClipChildren(false);
-        panel.setClipToPadding(false);
+        panel.setClipChildren(true);
+        panel.setClipToPadding(true);
         Estilo.aplicarPaddingPanel(panel, this);
 
         TextView titulo = Estilo.texto(this, Idioma.t(this, "Copias de seguridad"), 19, Estilo.AMBAR, true);

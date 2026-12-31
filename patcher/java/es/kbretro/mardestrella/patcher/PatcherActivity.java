@@ -60,7 +60,7 @@ import java.util.Locale;
 
 /** App parcheadora BYO de Mardestrella (parchea Sea of Stars directamente en Android, sin PC). */
 public class PatcherActivity extends Activity {
-    private static final String VERSION = "1.0.10";
+    private static final String VERSION = "1.0.11";
     private static final String TARGET_PKG = "com.playdigious.seaofstars";
     private static final String PAYLOAD_DIR = "payload/";
     private static final int REQ_PICK_APK = 7001;
@@ -171,8 +171,8 @@ public class PatcherActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        panel.setClipChildren(false);
-        panel.setClipToPadding(false);
+        panel.setClipChildren(true);
+        panel.setClipToPadding(true);
         Bitmap bmpPanel = assetBmp(cuad ? "marco_panel_43.png" : "marco_panel_169.png");
         if (bmpPanel != null) {
             panel.setBackground(cuad
@@ -221,14 +221,14 @@ public class PatcherActivity extends Activity {
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setFillViewport(true);
         scroll.setFocusable(false);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
+        scroll.setClipChildren(true);
+        scroll.setClipToPadding(true);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setGravity(Gravity.CENTER);
         body.setClipChildren(false);
         body.setClipToPadding(false);
-        body.setPadding(dp(14), dp(6), dp(14), dp(6));
+        body.setPadding(dp(14), dp(8), dp(14), dp(8));
         scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         LinearLayout.LayoutParams lpscroll = new LinearLayout.LayoutParams(-1, 0, 1f);
         lpscroll.topMargin = dp(6);

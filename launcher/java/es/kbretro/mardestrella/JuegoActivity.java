@@ -48,7 +48,7 @@ import java.util.Set;
 
 /** Activity de juego: aloja UnityPlayer directamente, carga libmardestrella.so, filtros visuales y Menú Rápido. */
 public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEvents {
-    private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles", "Extras" };
+    private static final String[] SECCIONES = { "Juego", "Imagen", "Controles", "Extras", "Sistema" };
 
     private static final class MenuItem {
         final View view;
@@ -77,6 +77,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private FiltroOverlayView filtroOverlay;
     private FrameLayout overlayMenu;
     private LinearLayout pestanasMenu, filasMenu;
+    private HorizontalScrollView hsvPestanasMenu;
     private Estilo.SmoothScrollView scrollMenu;
     private View btnVolverMenu;
     private TextView btnAjustesFlotante, txtFps, txtTurbo, avisoMenu, ayudaMenu, avisoJuego;
@@ -468,8 +469,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Estilo.panel(this));
-        card.setClipChildren(false);
-        card.setClipToPadding(false);
+        card.setClipChildren(true);
+        card.setClipToPadding(true);
         Estilo.aplicarPaddingPanel(card, this);
 
         LinearLayout cab = new LinearLayout(this);
@@ -482,20 +483,20 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         lpBack.rightMargin = Estilo.dp(this, 6);
         cab.addView(btnVolverMenu, lpBack);
 
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        hsv.setFillViewport(true);
-        hsv.setFocusable(false);
-        hsv.setClipChildren(false);
-        hsv.setClipToPadding(false);
+        hsvPestanasMenu = new HorizontalScrollView(this);
+        hsvPestanasMenu.setHorizontalScrollBarEnabled(false);
+        hsvPestanasMenu.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsvPestanasMenu.setFillViewport(true);
+        hsvPestanasMenu.setFocusable(false);
+        hsvPestanasMenu.setClipChildren(true);
+        hsvPestanasMenu.setClipToPadding(true);
         pestanasMenu = new LinearLayout(this);
         pestanasMenu.setGravity(Gravity.CENTER_HORIZONTAL);
         pestanasMenu.setClipChildren(false);
         pestanasMenu.setClipToPadding(false);
         pestanasMenu.setPadding(0, Estilo.dp(this, 4), 0, Estilo.dp(this, 4));
-        hsv.addView(pestanasMenu, new FrameLayout.LayoutParams(-2, -2));
-        cab.addView(hsv, new LinearLayout.LayoutParams(0, -2, 1f));
+        hsvPestanasMenu.addView(pestanasMenu, new FrameLayout.LayoutParams(-2, -2));
+        cab.addView(hsvPestanasMenu, new LinearLayout.LayoutParams(0, -2, 1f));
         card.addView(cab, new LinearLayout.LayoutParams(-1, -2));
 
         scrollMenu = new Estilo.SmoothScrollView(this);
@@ -504,7 +505,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         filasMenu.setClipChildren(false);
         filasMenu.setClipToPadding(false);
         int fp = Estilo.dp(this, 14);
-        filasMenu.setPadding(fp, Estilo.dp(this, 6), fp, Estilo.dp(this, 6));
+        filasMenu.setPadding(fp, Estilo.dp(this, 8), fp, Estilo.dp(this, 8));
         scrollMenu.addView(filasMenu);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
         slp.topMargin = Estilo.dp(this, 6);
@@ -599,7 +600,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             vistaJuego = 0;
             filaIndice = 0;
             pintarSeccionMenu();
-        } else if (seccionMenu == 4 && vistaExtras != 0) {
+        } else if (seccionMenu == 3 && vistaExtras != 0) {
             vistaExtras = 0;
             filaIndice = 0;
             pintarSeccionMenu();
@@ -694,6 +695,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         int tabH = Estilo.dp(this, 34);
         int tabPadH = Estilo.dp(this, es11 ? 8 : (es43 ? 11 : 15));
         pestanasMenu.removeAllViews();
+        View tabActivaView = null;
         for (int i = 0; i < SECCIONES.length; i++) {
             final int n = i;
             boolean activa = (i == seccionMenu);
@@ -712,6 +714,14 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             t.setOnClickListener(v -> { seccionMenu = n; vistaJuego = 0; vistaExtras = 0; filaIndice = 0; pintarSeccionMenu(); });
             t.setFocusable(false);
             pestanasMenu.addView(t, tp);
+            if (activa) tabActivaView = t;
+        }
+        if (hsvPestanasMenu != null && tabActivaView != null) {
+            final View targetTab = tabActivaView;
+            hsvPestanasMenu.post(() -> {
+                int x = targetTab.getLeft() - (hsvPestanasMenu.getWidth() - targetTab.getWidth()) / 2;
+                hsvPestanasMenu.smoothScrollTo(Math.max(0, x), 0);
+            });
         }
 
         filasMenu.removeAllViews();
@@ -739,53 +749,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         public int leer() { return Ajustes.turboMode(c); }
                         public void poner(int v) { Ajustes.setTurboMode(c, v); aplicarLive(); }
                     });
-                    botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), false, () -> {
-                        if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
-                        Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
-                        if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
-                        Intent i = new Intent(this, LanzadorActivity.class);
-                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                        i.putExtra("desde_juego", true);
-                        startActivity(i);
-                        finish();
-                    });
-                    botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
-                        if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
-                        Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
-                        finishAffinity();
-                        System.exit(0);
-                    });
-                    botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
-                            confirmarRestablecer(true, () -> Ajustes.restablecerTodo(c), "Todos los ajustes restablecidos."));
                 }
                 break;
 
-            case 1: { // Sistema
-                Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
-                filaOpcion(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
-                    public int leer() { return Ajustes.language(c); }
-                    public void poner(int v) { Ajustes.setLanguage(c, v); pintarSeccionMenu(); }
-                });
-                filaOpcion(Idioma.t(c, "Contador de FPS"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
-                });
-                botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
-                    Ajustes.aplicarPerfilDetectado(c);
-                    aplicarLive();
-                    pintarSeccionMenu();
-                    mostrarAvisoMenu(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
-                });
-                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
-                        confirmarRestablecer(false, () -> Ajustes.restablecerSistema(c), "Ajustes de la sección restablecidos."));
-                break;
-            }
-
-            case 2: // Imagen (adaptada a Sea of Stars)
+            case 1: // Imagen (adaptada a Sea of Stars)
                 filaOpcion(Idioma.t(c, "Relación de aspecto"),
                         Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2", "1:1 (Cuadrado)"),
                         new Valor() {
@@ -833,11 +800,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     }
                     public void poner(int v) { Ajustes.setTargetFps(c, Ajustes.FPS_VALS[v]); aplicarLive(); }
                 });
+                filaOpcion(Idioma.t(c, "Contador de FPS"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.fpsCounter(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setFpsCounter(c, v == 1); aplicarLive(); }
+                });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
                 break;
 
-            case 3: // Controles
+            case 2: // Controles
                 filaOpcion(Idioma.t(c, "Controles táctiles"), Idioma.ta(c, "Auto", "Siempre", "Desactivados"), new Valor() {
                     public int leer() { return Ajustes.touchMode(c); }
                     public void poner(int v) { Ajustes.setTouchMode(c, v); aplicarLive(); }
@@ -871,7 +842,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
                 break;
 
-            default: // Extras (Trucos, Reliquias, Estadísticas y logros)
+            case 3: // Extras (Trucos, Reliquias, Estadísticas y logros)
                 if (vistaExtras == 1) {
                     pintarStatsMenu();
                 } else {
@@ -922,6 +893,39 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                             confirmarRestablecer(false, () -> Ajustes.restablecerExtras(c), "Ajustes de la sección restablecidos."));
                 }
                 break;
+
+            default: { // Sistema (última pestaña)
+                Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
+                botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), true, () -> {
+                    if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
+                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
+                    if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
+                    Intent i = new Intent(this, LanzadorActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    i.putExtra("desde_juego", true);
+                    startActivity(i);
+                    finish();
+                });
+                botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
+                    if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
+                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
+                    finishAffinity();
+                    System.exit(0);
+                });
+                filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
+                });
+                botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
+                    Ajustes.aplicarPerfilDetectado(c);
+                    aplicarLive();
+                    pintarSeccionMenu();
+                    mostrarAvisoMenu(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
+                });
+                botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
+                        confirmarRestablecer(true, () -> Ajustes.restablecerTodo(c), "Todos los ajustes restablecidos."));
+                break;
+            }
         }
 
         enfocarFilaActual();

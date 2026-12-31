@@ -655,8 +655,8 @@ final class Estilo {
             setOverScrollMode(OVER_SCROLL_NEVER);
             setFocusable(false);
             setFillViewport(false);
-            setClipChildren(false);
-            setClipToPadding(false);
+            setClipChildren(true);
+            setClipToPadding(true);
         }
 
         void cancelarAnim() {

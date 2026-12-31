@@ -62,6 +62,7 @@ public class OpcionesActivity extends Activity {
     private long ultimoStickVMs = 0L;
     private long ultimoStickHMs = 0L;
     private LinearLayout pestanas, filas;
+    private HorizontalScrollView hsvPestanas;
     private Estilo.SmoothScrollView desplazar;
     private View btnVolver;
     private TextView aviso, ayuda;
@@ -93,8 +94,8 @@ public class OpcionesActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Estilo.panel(this));
-        panel.setClipChildren(false);
-        panel.setClipToPadding(false);
+        panel.setClipChildren(true);
+        panel.setClipToPadding(true);
         Estilo.aplicarPaddingPanel(panel, this);
 
         LinearLayout cabecera = new LinearLayout(this);
@@ -108,21 +109,21 @@ public class OpcionesActivity extends Activity {
         lpBack.rightMargin = Estilo.dp(this, 6);
         cabecera.addView(btnVolver, lpBack);
 
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        hsv.setFillViewport(true);
-        hsv.setFocusable(false);
-        hsv.setClipChildren(false);
-        hsv.setClipToPadding(false);
+        hsvPestanas = new HorizontalScrollView(this);
+        hsvPestanas.setHorizontalScrollBarEnabled(false);
+        hsvPestanas.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hsvPestanas.setFillViewport(true);
+        hsvPestanas.setFocusable(false);
+        hsvPestanas.setClipChildren(true);
+        hsvPestanas.setClipToPadding(true);
 
         pestanas = new LinearLayout(this);
         pestanas.setGravity(Gravity.CENTER_HORIZONTAL);
         pestanas.setClipChildren(false);
         pestanas.setClipToPadding(false);
         pestanas.setPadding(0, Estilo.dp(this, 4), 0, Estilo.dp(this, 4));
-        hsv.addView(pestanas, new FrameLayout.LayoutParams(-2, -2));
-        cabecera.addView(hsv, new LinearLayout.LayoutParams(0, -2, 1f));
+        hsvPestanas.addView(pestanas, new FrameLayout.LayoutParams(-2, -2));
+        cabecera.addView(hsvPestanas, new LinearLayout.LayoutParams(0, -2, 1f));
         panel.addView(cabecera, new LinearLayout.LayoutParams(-1, -2));
 
         desplazar = new Estilo.SmoothScrollView(this);
@@ -131,7 +132,7 @@ public class OpcionesActivity extends Activity {
         filas.setClipChildren(false);
         filas.setClipToPadding(false);
         int fp = Estilo.dp(this, 14);
-        filas.setPadding(fp, Estilo.dp(this, 6), fp, Estilo.dp(this, 6));
+        filas.setPadding(fp, Estilo.dp(this, 8), fp, Estilo.dp(this, 8));
         desplazar.addView(filas);
 
         LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, 0, 1f);
@@ -342,6 +343,7 @@ public class OpcionesActivity extends Activity {
         int tabH = Estilo.dp(this, 34);
         int tabPadH = Estilo.dp(this, es11 ? 8 : (esCuad ? 11 : 16));
         pestanas.removeAllViews();
+        View tabActivaView = null;
         for (int i = 0; i < SECCIONES.length; i++) {
             final int n = i;
             boolean activa = (i == seccion);
@@ -360,6 +362,14 @@ public class OpcionesActivity extends Activity {
             t.setOnClickListener(v -> { seccion = n; vistaJuego = 0; filaIndice = 0; mostrar(); });
             t.setFocusable(false);
             pestanas.addView(t, tp);
+            if (activa) tabActivaView = t;
+        }
+        if (hsvPestanas != null && tabActivaView != null) {
+            final View targetTab = tabActivaView;
+            hsvPestanas.post(() -> {
+                int x = targetTab.getLeft() - (hsvPestanas.getWidth() - targetTab.getWidth()) / 2;
+                hsvPestanas.smoothScrollTo(Math.max(0, x), 0);
+            });
         }
 
         filas.removeAllViews();
