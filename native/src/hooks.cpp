@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -131,7 +132,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.14 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.15 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -222,6 +223,14 @@ void (*fnUrpSetRenderScale)(void* self, float scale, const void* method) = nullp
 void (*fnUrpSetUpscaleMethod)(void* self, int upscaleMethod, const void* method) = nullptr;
 void (*fnUrpSetMsaa)(void* self, int count, const void* method) = nullptr;
 
+// Resolved URP camera AA methods (FXAA / SMAA High for HD smoothing)
+void* (*fnGetCamData)(void* cam, const void* method) = nullptr;
+void (*fnCamSetAA)(void* uacd, int32_t mode, const void* method) = nullptr;
+void (*fnCamSetAAQuality)(void* uacd, int32_t quality, const void* method) = nullptr;
+void (*fnCamSetPostProc)(void* uacd, uint8_t enabled, const void* method) = nullptr;
+std::atomic<void*> g_gameCam{nullptr};
+void* g_lastAppliedCam = nullptr;
+
 // Resolved IL2CPP classes & field offsets
 il2cpp::Class* g_clsCutsceneBars = nullptr;
 
@@ -239,9 +248,13 @@ bool g_hasPpcFields = false;
 
 std::size_t g_offSosStretch = 0;
 bool g_hasSosStretch = false;
+std::size_t g_offSosRefSize = 0;
+bool g_hasSosRefSize = false;
 
 std::size_t g_offCamResStretch = 0;
 bool g_hasCamResStretch = false;
+std::size_t g_offCamResRefSize = 0;
+bool g_hasCamResRefSize = false;
 
 std::size_t g_offMobilePrevRes = 0;
 bool g_hasMobilePrevRes = false;
@@ -259,8 +272,49 @@ bool g_hasResCtrlMaxAR = false;
 
 std::size_t g_offTouchLockedHidden = 0;
 bool g_hasTouchLockedHidden = false;
+std::size_t g_offTouchMenuBackBtn = 0;
+bool g_hasTouchMenuBackBtn = false;
+std::size_t g_offTouchActionBackBtn = 0;
+bool g_hasTouchActionBackBtn = false;
+std::size_t g_offTouchMainContainer = 0;
+bool g_hasTouchMainContainer = false;
 void (*fnTouchHideUI)(void* self, const void* method) = nullptr;
 void (*fnTouchShowUI)(void* self, const void* method) = nullptr;
+
+// v1.0.15: PauseManager, LogoTransitionScreen, DefaultSoSVideoPlayer, CoachmarkAction, LevelManager/LevelDefinition
+void (*origPauseOnAppPause)(void* self, uint8_t pauseStatus, const void* method) = nullptr;
+void (*origPauseOnAppFocus)(void* self, uint8_t focusStatus, const void* method) = nullptr;
+
+std::size_t g_offLogoImage = 0;
+bool g_hasLogoImage = false;
+void (*fnImageSetPreserveAspect)(void* img, uint8_t preserve, const void* method) = nullptr;
+void (*origLogoInit)(void* self, void* params, const void* method) = nullptr;
+void (*origLogoShowNext)(void* self, const void* method) = nullptr;
+
+std::size_t g_offVideoPlayer = 0;
+bool g_hasVideoPlayer = false;
+std::size_t g_offVideoRawImage = 0;
+bool g_hasVideoRawImage = false;
+void (*fnVideoSetAspectRatio)(void* vp, int32_t ratio, const void* method) = nullptr;
+void (*origVideoPlayVideo)(void* self, void* videoData, void* callback, float volMult, const void* method) = nullptr;
+void (*origVideoOnPrepared)(void* self, void* vp, const void* method) = nullptr;
+
+void (*origTitleScreenOnEnable)(void* self, const void* method) = nullptr;
+
+std::size_t g_offCoachmarkText = 0;
+bool g_hasCoachmarkText = false;
+il2cpp::String* (*fnTmpGetText)(void* tmp, const void* method) = nullptr;
+void (*fnTmpSetText)(void* tmp, il2cpp::String* text, const void* method) = nullptr;
+void (*origCoachmarkInit)(void* self, void* locId, void* player, uint8_t useUI, const void* method) = nullptr;
+void (*origCoachmarkOnCtrl)(void* self, void* controller, const void* method) = nullptr;
+void (*origCoachmarkOnEnable)(void* self, const void* method) = nullptr;
+
+void* (*fnLevelMgrGetDef)(void* self, il2cpp::String* levelRefGuid, const void* method) = nullptr;
+il2cpp::String* (*fnLevelMgrGetCurrentLevel)(void* self, const void* method) = nullptr;
+std::size_t g_offLevelDefId = 0;
+bool g_hasLevelDefId = false;
+std::size_t g_offLevelDefNameLocId = 0;
+bool g_hasLevelDefNameLocId = false;
 
 // Original function pointers
 void (*origScreenGetSafeAreaInjected)(Rect* out) = nullptr;
@@ -282,6 +336,8 @@ void (*origSafeAreaApply)(void* self, Rect safeArea, const void* method) = nullp
 void (*origTouchShowUI)(void* self, const void* method) = nullptr;
 void (*origTouchUpdate)(void* self, const void* method) = nullptr;
 void (*origTouchOnCtrlChanged)(void* self, void* player, void* controller, const void* method) = nullptr;
+void (*origTouchApplyUIConfig)(void* self, void* cfg, uint8_t force, const void* method) = nullptr;
+void (*origTouchSetupUI)(void* self, void* params, const void* method) = nullptr;
 
 template <typename T>
 inline T& FieldAt(void* obj, std::size_t off) {
@@ -374,10 +430,25 @@ void ApplyFpsIfNeeded() {
     LOGI("Applied targetFrameRate=%d (vSyncCount=0, prevVsync=%d, prevFps=%d)", fps, curVsync, curFps);
 }
 
+int64_t MonotonicNowMs() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000LL + (ts.tv_nsec / 1000000LL);
+}
+
+bool IsQuickMenuSuppressingPause() {
+    if (config::g.quickMenuOpen.load(std::memory_order_acquire)) return true;
+    const int64_t closedAt = config::g.quickMenuCloseTimeMs.load(std::memory_order_acquire);
+    if (closedAt > 0 && (MonotonicNowMs() - closedAt) < 750) return true;
+    return false;
+}
+
 void ApplyUrpSettingsIfNeeded() {
     if (!fnGraphicsGetCurrentRP || !g_clsUrpAsset) return;
     const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
-    if (gen == g_appliedGenUrp) return;
+    void* cam = g_gameCam.load(std::memory_order_relaxed);
+    const bool camChanged = (cam != g_lastAppliedCam && IsUnityObjectAlive(cam));
+    if (gen == g_appliedGenUrp && !camChanged) return;
 
     void* rp = fnGraphicsGetCurrentRP(nullptr);
     if (!IsUnityObjectAlive(rp) || !il2cpp::IsInstanceOf(rp, g_clsUrpAsset)) return;
@@ -387,20 +458,44 @@ void ApplyUrpSettingsIfNeeded() {
         fnUrpSetRenderScale(rp, 1.0f, nullptr);
     }
 
-    const int upMode = config::g.upscalerMode.load(std::memory_order_relaxed);
+    int effectiveMode = config::g.upscalerMode.load(std::memory_order_relaxed);
+    const int vFilter = config::g.visualFilter.load(std::memory_order_relaxed);
+    if (effectiveMode == 0) {
+        if (vFilter == 7 || vFilter == 8) {
+            effectiveMode = 4; // SMAA High + Bilinear for painterly / HD drawing filters
+        } else if (vFilter == 9) {
+            effectiveMode = 3; // FXAA + Bilinear for Anime HD
+        }
+    }
+
     int upscaleMethod = 2; // PixelAA (default)
-    switch (upMode) {
-        case 1: upscaleMethod = 0; break; // Point
-        case 2: upscaleMethod = 1; break; // Bilinear
-        default: upscaleMethod = 2; break; // PixelAA
+    int msaa = 1;
+    int32_t aaMode = 0; // None
+    int32_t aaQual = 0; // Low
+    switch (effectiveMode) {
+        case 1: upscaleMethod = 0; msaa = 1; aaMode = 0; aaQual = 0; break; // Point
+        case 2: upscaleMethod = 1; msaa = 1; aaMode = 0; aaQual = 0; break; // Bilinear
+        case 3: upscaleMethod = 1; msaa = 2; aaMode = 1; aaQual = 1; break; // FXAA + Bilinear
+        case 4: upscaleMethod = 1; msaa = 4; aaMode = 2; aaQual = 2; break; // SMAA High + Bilinear
+        default: upscaleMethod = 2; msaa = 1; aaMode = 0; aaQual = 0; break; // PixelAA
     }
     if (fnUrpSetUpscaleMethod) {
         fnUrpSetUpscaleMethod(rp, upscaleMethod, nullptr);
     }
     if (fnUrpSetMsaa) {
-        fnUrpSetMsaa(rp, 1, nullptr);
+        fnUrpSetMsaa(rp, msaa, nullptr);
     }
-    LOGI("Applied URP settings: scale=1.00 upscale=%d msaa=1 (mode=%d)", upscaleMethod, upMode);
+    if (IsUnityObjectAlive(cam) && fnGetCamData) {
+        void* uacd = fnGetCamData(cam, nullptr);
+        if (IsUnityObjectAlive(uacd)) {
+            if (fnCamSetAA) fnCamSetAA(uacd, aaMode, nullptr);
+            if (fnCamSetAAQuality) fnCamSetAAQuality(uacd, aaQual, nullptr);
+            if (aaMode > 0 && fnCamSetPostProc) fnCamSetPostProc(uacd, 1, nullptr);
+            g_lastAppliedCam = cam;
+        }
+    }
+    LOGI("Applied URP settings: scale=1.00 upscale=%d msaa=%d aa=%d/%d (eff=%d filter=%d)",
+         upscaleMethod, msaa, aaMode, aaQual, effectiveMode, vFilter);
 }
 
 void HookScreenGetSafeAreaInjected(Rect* out) {
@@ -442,9 +537,12 @@ void HookGameSetResolution(void* self, Vec2Int res, const void* method) {
 
     // Apply camera zoom exclusively to orthographicSize (PixelPerfectCamera never overwrites it).
     void* cam = (self && g_hasGameResCam) ? FieldAt<void*>(self, g_offGameResCam) : nullptr;
-    if (IsUnityObjectAlive(cam) && fnCameraIsOrtho && fnCameraSetOrthoSize && fnCameraIsOrtho(cam)) {
-        const float targetOrtho = (kGameH / config::ZoomFactor()) / 48.0f;
-        fnCameraSetOrthoSize(cam, targetOrtho);
+    if (IsUnityObjectAlive(cam)) {
+        g_gameCam.store(cam, std::memory_order_relaxed);
+        if (fnCameraIsOrtho && fnCameraSetOrthoSize && fnCameraIsOrtho(cam)) {
+            const float targetOrtho = (kGameH / config::ZoomFactor()) / 48.0f;
+            fnCameraSetOrthoSize(cam, targetOrtho);
+        }
     }
 }
 
@@ -564,15 +662,64 @@ bool IsHexGuid(const std::string& s) {
     return false;
 }
 
-std::string PrettifyZone(const std::string& raw) {
+std::string PrettifyLevelId(const std::string& raw) {
     if (raw.empty() || IsHexGuid(raw)) return {};
-    std::string out;
-    out.reserve(raw.size());
-    for (char c : raw) {
-        if (c == '_' || c == '-') out.push_back(' ');
-        else out.push_back(c);
+    std::string s = raw;
+    if (s.rfind("LVL_", 0) == 0 || s.rfind("lvl_", 0) == 0) s = s.substr(4);
+    else if (s.rfind("Level_", 0) == 0 || s.rfind("level_", 0) == 0) s = s.substr(6);
+    else if (s.rfind("SOS_", 0) == 0 || s.rfind("sos_", 0) == 0) s = s.substr(4);
+    // Strip leading numeric prefix like "01_"
+    if (s.size() > 2 && s[0] >= '0' && s[0] <= '9') {
+        std::size_t p = 0;
+        while (p < s.size() && s[p] >= '0' && s[p] <= '9') ++p;
+        if (p < s.size() && (s[p] == '_' || s[p] == '-')) s = s.substr(p + 1);
     }
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '_' || c == '-') {
+            if (!out.empty() && out.back() != ' ') out.push_back(' ');
+            continue;
+        }
+        if (i > 0 && c >= 'A' && c <= 'Z') {
+            char prev = s[i - 1];
+            if (prev >= 'a' && prev <= 'z' && !out.empty() && out.back() != ' ') {
+                out.push_back(' ');
+            }
+        }
+        out.push_back(c);
+    }
+    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+    while (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
+}
+
+il2cpp::Class* g_clsLocMgr = nullptr;
+std::string ResolveLocText(void* lm, void* dataObj, std::size_t offLocField, bool& outPendingCat);
+
+std::string ResolveLevelGuidName(il2cpp::String* guidStr, bool& outPendingCat) {
+    if (!guidStr) return {};
+    const std::string raw = il2cpp::StringToUtf8(guidStr);
+    if (!raw.empty() && !IsHexGuid(raw)) {
+        return PrettifyLevelId(raw);
+    }
+    void* lvlMgr = g_clsLevelMgr ? il2cpp::GetManagerInstance(g_clsLevelMgr) : nullptr;
+    if (!IsUnityObjectAlive(lvlMgr) || !fnLevelMgrGetDef) return {};
+    void* def = fnLevelMgrGetDef(lvlMgr, guidStr, nullptr);
+    if (!IsUnityObjectAlive(def)) return {};
+    if (g_hasLevelDefNameLocId) {
+        void* locMgr = g_clsLocMgr ? il2cpp::GetManagerInstance(g_clsLocMgr) : nullptr;
+        std::string locName = ResolveLocText(locMgr, def, g_offLevelDefNameLocId, outPendingCat);
+        if (!locName.empty()) return locName;
+    }
+    if (g_hasLevelDefId) {
+        auto* lid = FieldAt<il2cpp::String*>(def, g_offLevelDefId);
+        if (lid) {
+            return PrettifyLevelId(il2cpp::StringToUtf8(lid));
+        }
+    }
+    return {};
 }
 
 std::string FormatPlayTime(double seconds) {
@@ -587,7 +734,8 @@ std::string FormatPlayTime(double seconds) {
 }
 
 void ReadSlotSummary(void* slot, int& outLevel, int& outXp, double& outPlayTime,
-                     uint32_t& outSaves, uint32_t& outDeaths, std::string& outZone, std::string& outSummary) {
+                     uint32_t& outSaves, uint32_t& outDeaths, std::string& outZone,
+                     std::string& outSummary, bool& outPendingCat) {
     outLevel = 0;
     outXp = 0;
     outPlayTime = 0.0;
@@ -617,7 +765,7 @@ void ReadSlotSummary(void* slot, int& outLevel, int& outXp, double& outPlayTime,
         const std::size_t off = g_offSlotCp + (g_offCpLevel - 0x10) + (g_offLevelRefGuid - 0x10);
         auto* str = FieldAt<il2cpp::String*>(slot, off);
         if (str) {
-            outZone = PrettifyZone(il2cpp::StringToUtf8(str));
+            outZone = ResolveLevelGuidName(str, outPendingCat);
         }
     }
 
@@ -638,7 +786,6 @@ void ReadSlotSummary(void* slot, int& outLevel, int& outXp, double& outPlayTime,
 }
 
 // v1.0.12: Live Achievements reader & cache (AchievementManager, AchievementData, LocalizationManager)
-il2cpp::Class* g_clsLocMgr = nullptr;
 std::atomic<void*> g_achMgr{nullptr};
 std::string g_cachedAchievements;
 int g_achUnlockedCount = 0;
@@ -905,6 +1052,7 @@ void RefreshSlotsAndStatsCache() {
     std::string liveZone;
 
     std::ostringstream fileOut;
+    bool pendingZoneCat = false;
     if (IsUnityObjectAlive(sm)) {
         for (int i = 0; i <= 4; ++i) {
             void* slot = nullptr;
@@ -918,7 +1066,7 @@ void RefreshSlotsAndStatsCache() {
             double pt = 0.0;
             uint32_t sv = 0, dt = 0;
             std::string zn, sum;
-            ReadSlotSummary(slot, lv, xp, pt, sv, dt, zn, sum);
+            ReadSlotSummary(slot, lv, xp, pt, sv, dt, zn, sum, pendingZoneCat);
             if (!sum.empty()) {
                 fileOut << "slot" << i << "=" << sum << "\n";
             }
@@ -931,6 +1079,19 @@ void RefreshSlotsAndStatsCache() {
                 liveZone = zn;
             }
         }
+    }
+
+    if (liveZone.empty() && g_clsLevelMgr && fnLevelMgrGetCurrentLevel) {
+        void* lvlMgr = il2cpp::GetManagerInstance(g_clsLevelMgr);
+        if (IsUnityObjectAlive(lvlMgr)) {
+            il2cpp::String* curGuid = fnLevelMgrGetCurrentLevel(lvlMgr, nullptr);
+            if (curGuid) {
+                liveZone = ResolveLevelGuidName(curGuid, pendingZoneCat);
+            }
+        }
+    }
+    if (pendingZoneCat) {
+        g_achLocPending.store(true, std::memory_order_relaxed);
     }
 
     void* csm = g_charStatsMgr.load(std::memory_order_relaxed);
@@ -1458,7 +1619,7 @@ void HookMobileLateUpdate(void* self, const void* method) {
     if (g_achLocPending.load(std::memory_order_relaxed)) {
         if (g_achRetryFrames.fetch_add(1, std::memory_order_relaxed) >= 30) {
             g_achRetryFrames.store(0, std::memory_order_relaxed);
-            ReadAndCacheAchievements();
+            RefreshSlotsAndStatsCache();
         }
     }
     if (g_statsFrameCounter.fetch_add(1, std::memory_order_relaxed) >= 150) {
@@ -1498,7 +1659,7 @@ void HookResCtrlProcess(void* self, const void* method) {
 void FitPixelPerfectCamera(void* ppc) {
     if (!ppc || !g_hasPpcFields) return;
     void* gamePpc = g_gamePpc.load(std::memory_order_relaxed);
-    if (gamePpc != nullptr && ppc != gamePpc) return;
+    if (IsUnityObjectAlive(gamePpc) && ppc != gamePpc) return;
     const Vec2Int sc = CurrentScreen();
     if (!sc.IsValid()) return;
     const Vec2Int fitted = ComputeUiSize(sc);
@@ -1524,15 +1685,31 @@ void HookPpcUpdateCamera(void* self, const void* method) {
 }
 
 void HookSosDoThing(void* self, const void* method) {
-    if (self && g_hasSosStretch) {
-        FieldAt<uint8_t>(self, g_offSosStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
+    if (self) {
+        if (g_hasSosRefSize) {
+            const Vec2Int sc = CurrentScreen();
+            if (sc.IsValid()) {
+                FieldAt<Vec2Int>(self, g_offSosRefSize) = ComputeUiSize(sc);
+            }
+        }
+        if (g_hasSosStretch) {
+            FieldAt<uint8_t>(self, g_offSosStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
+        }
     }
     origSosDoThing(self, method);
 }
 
 void HookCamResDoThing(void* self, const void* method) {
-    if (self && g_hasCamResStretch) {
-        FieldAt<uint8_t>(self, g_offCamResStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
+    if (self) {
+        if (g_hasCamResRefSize) {
+            const Vec2Int sc = CurrentScreen();
+            if (sc.IsValid()) {
+                FieldAt<Vec2Int>(self, g_offCamResRefSize) = ComputeUiSize(sc);
+            }
+        }
+        if (g_hasCamResStretch) {
+            FieldAt<uint8_t>(self, g_offCamResStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
+        }
     }
     origCamResDoThing(self, method);
 }
@@ -1594,12 +1771,26 @@ void HookSafeAreaApply(void* self, Rect safeArea, const void* method) {
     origSafeAreaApply(self, safeArea, method);
 }
 
+void HideTouchControlsStrict(void* self) {
+    if (!self) return;
+    if (g_hasTouchLockedHidden) FieldAt<uint8_t>(self, g_offTouchLockedHidden) = 1;
+    if (fnTouchHideUI) fnTouchHideUI(self, nullptr);
+    if (g_hasTouchMenuBackBtn) HideUnityObject(FieldAt<void*>(self, g_offTouchMenuBackBtn));
+    if (g_hasTouchActionBackBtn) HideUnityObject(FieldAt<void*>(self, g_offTouchActionBackBtn));
+    if (g_hasTouchMainContainer) HideUnityObject(FieldAt<void*>(self, g_offTouchMainContainer));
+}
+
 void ApplyTouchMode(void* self, bool forceApply) {
     if (!self) return;
     const int mode = config::g.touchMode.load(std::memory_order_relaxed);
     if (mode == 2) {
-        if (g_hasTouchLockedHidden) FieldAt<uint8_t>(self, g_offTouchLockedHidden) = 1;
-        if (fnTouchHideUI && forceApply) fnTouchHideUI(self, nullptr);
+        if (forceApply) {
+            HideTouchControlsStrict(self);
+        } else {
+            if (g_hasTouchLockedHidden) FieldAt<uint8_t>(self, g_offTouchLockedHidden) = 1;
+            if (g_hasTouchMenuBackBtn) HideUnityObject(FieldAt<void*>(self, g_offTouchMenuBackBtn));
+            if (g_hasTouchActionBackBtn) HideUnityObject(FieldAt<void*>(self, g_offTouchActionBackBtn));
+        }
     } else if (mode == 1) {
         if (g_hasTouchLockedHidden) FieldAt<uint8_t>(self, g_offTouchLockedHidden) = 0;
         if (fnTouchShowUI && forceApply) {
@@ -1612,7 +1803,7 @@ void ApplyTouchMode(void* self, bool forceApply) {
 
 void HookTouchShowUI(void* self, const void* method) {
     if (config::g.touchMode.load(std::memory_order_relaxed) == 2) {
-        if (self && g_hasTouchLockedHidden) FieldAt<uint8_t>(self, g_offTouchLockedHidden) = 1;
+        HideTouchControlsStrict(self);
         return;
     }
     origTouchShowUI(self, method);
@@ -1625,6 +1816,10 @@ void HookTouchUpdate(void* self, const void* method) {
         if (gen != g_appliedGenTouch) {
             g_appliedGenTouch = gen;
             ApplyTouchMode(self, true);
+        } else if (config::g.touchMode.load(std::memory_order_relaxed) == 2) {
+            if (g_hasTouchLockedHidden) FieldAt<uint8_t>(self, g_offTouchLockedHidden) = 1;
+            if (g_hasTouchMenuBackBtn) HideUnityObject(FieldAt<void*>(self, g_offTouchMenuBackBtn));
+            if (g_hasTouchActionBackBtn) HideUnityObject(FieldAt<void*>(self, g_offTouchActionBackBtn));
         }
     }
     origTouchUpdate(self, method);
@@ -1637,6 +1832,152 @@ void HookTouchOnCtrlChanged(void* self, void* player, void* controller, const vo
         return;
     }
     origTouchOnCtrlChanged(self, player, controller, method);
+}
+
+void HookTouchApplyUIConfig(void* self, void* cfg, uint8_t force, const void* method) {
+    origTouchApplyUIConfig(self, cfg, force, method);
+    if (config::g.touchMode.load(std::memory_order_relaxed) == 2) {
+        HideTouchControlsStrict(self);
+    }
+}
+
+void HookTouchSetupUI(void* self, void* params, const void* method) {
+    origTouchSetupUI(self, params, method);
+    if (config::g.touchMode.load(std::memory_order_relaxed) == 2) {
+        HideTouchControlsStrict(self);
+    }
+}
+
+// v1.0.15: Suppress PauseManager when Quick Menu pauses/resumes UnityPlayer
+void HookPauseOnAppPause(void* self, uint8_t pauseStatus, const void* method) {
+    if (IsQuickMenuSuppressingPause()) {
+        LOGI("Suppressed PauseManager.OnApplicationPause(%d) for Quick Menu", pauseStatus ? 1 : 0);
+        return;
+    }
+    origPauseOnAppPause(self, pauseStatus, method);
+}
+
+void HookPauseOnAppFocus(void* self, uint8_t focusStatus, const void* method) {
+    if (IsQuickMenuSuppressingPause()) {
+        LOGI("Suppressed PauseManager.OnApplicationFocus(%d) for Quick Menu", focusStatus ? 1 : 0);
+        return;
+    }
+    origPauseOnAppFocus(self, focusStatus, method);
+}
+
+// v1.0.15: Preserve aspect ratio on splash/logo images (v3.0.60170 & v1.1.59964)
+void FitLogoImageAspect(void* self) {
+    if (!self || !g_hasLogoImage || !fnImageSetPreserveAspect) return;
+    void* img = FieldAt<void*>(self, g_offLogoImage);
+    if (IsUnityObjectAlive(img)) {
+        fnImageSetPreserveAspect(img, 1, nullptr);
+    }
+}
+
+void HookLogoInit(void* self, void* params, const void* method) {
+    origLogoInit(self, params, method);
+    FitLogoImageAspect(self);
+}
+
+void HookLogoShowNext(void* self, const void* method) {
+    origLogoShowNext(self, method);
+    FitLogoImageAspect(self);
+}
+
+// v1.0.15: Fit opening/cinematic 16:9 videos inside 4:3 / 1:1 screens without stretching
+void FitVideoAspect(void* self) {
+    if (!self) return;
+    if (g_hasVideoPlayer && fnVideoSetAspectRatio) {
+        void* vp = FieldAt<void*>(self, g_offVideoPlayer);
+        if (IsUnityObjectAlive(vp)) {
+            fnVideoSetAspectRatio(vp, 3, nullptr); // VideoAspectRatio.FitInside
+        }
+    }
+    if (g_hasVideoRawImage && fnComponentGetTransform && fnTransformSetLocalScaleInjected) {
+        void* rawImg = FieldAt<void*>(self, g_offVideoRawImage);
+        if (IsUnityObjectAlive(rawImg)) {
+            void* tf = fnComponentGetTransform(rawImg);
+            if (IsUnityObjectAlive(tf)) {
+                const float aspect = TargetAspect(CurrentScreen());
+                Vec3 scale{1.0f, 1.0f, 1.0f};
+                if (aspect < kGameAspect - 0.01f) {
+                    scale = {1.0f, aspect / kGameAspect, 1.0f};
+                } else if (aspect > kGameAspect + 0.01f) {
+                    scale = {kGameAspect / aspect, 1.0f, 1.0f};
+                }
+                fnTransformSetLocalScaleInjected(tf, &scale);
+            }
+        }
+    }
+}
+
+void HookVideoPlayVideo(void* self, void* videoData, void* callback, float volMult, const void* method) {
+    origVideoPlayVideo(self, videoData, callback, volMult, method);
+    FitVideoAspect(self);
+}
+
+void HookVideoOnPrepared(void* self, void* vp, const void* method) {
+    origVideoOnPrepared(self, vp, method);
+    FitVideoAspect(self);
+}
+
+void HookTitleScreenOnEnable(void* self, const void* method) {
+    origTitleScreenOnEnable(self, method);
+    g_appliedGenMobile = 0xFFFFFFFFu;
+    g_appliedGenRes = 0xFFFFFFFFu;
+}
+
+// v1.0.15: Hide broken <SPRITE="MOBILEBUTTONS" NAME="UI_BACK"> coachmark tag (or replace cleanly in touch mode)
+void SanitizeCoachmarkAction(void* self) {
+    if (!self || !g_hasCoachmarkText || !fnTmpGetText) return;
+    void* tmp = FieldAt<void*>(self, g_offCoachmarkText);
+    if (!IsUnityObjectAlive(tmp)) return;
+    il2cpp::String* sObj = fnTmpGetText(tmp, nullptr);
+    if (!sObj) return;
+    const std::string txt = il2cpp::StringToUtf8(sObj);
+    if (txt.empty()) return;
+
+    std::string low = txt;
+    for (char& ch : low) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    if (low.find("<sprite") == std::string::npos) return;
+    if (low.find("mobilebuttons") == std::string::npos && low.find("ui_back") == std::string::npos) return;
+
+    if (config::g.touchMode.load(std::memory_order_relaxed) == 2) {
+        HideUnityObject(self);
+        return;
+    }
+    if (fnTmpSetText && il2cpp::g.string_new) {
+        std::string cleaned;
+        cleaned.reserve(txt.size());
+        bool inTag = false;
+        for (char ch : txt) {
+            if (ch == '<') { inTag = true; continue; }
+            if (inTag) { if (ch == '>') inTag = false; continue; }
+            cleaned.push_back(ch);
+        }
+        while (!cleaned.empty() && (cleaned.front() == ' ' || cleaned.front() == '\t')) cleaned.erase(cleaned.begin());
+        while (!cleaned.empty() && (cleaned.back() == ' ' || cleaned.back() == '\t')) cleaned.pop_back();
+        const std::string finalTxt = cleaned.empty() ? "↩" : (std::string("↩ ") + cleaned);
+        il2cpp::String* newStr = il2cpp::g.string_new(finalTxt.c_str());
+        if (newStr) fnTmpSetText(tmp, newStr, nullptr);
+    }
+}
+
+void HookCoachmarkInit(void* self, void* locId, void* player, uint8_t useUI, const void* method) {
+    origCoachmarkInit(self, locId, player, useUI, method);
+    SanitizeCoachmarkAction(self);
+}
+
+void HookCoachmarkOnCtrl(void* self, void* controller, const void* method) {
+    origCoachmarkOnCtrl(self, controller, method);
+    SanitizeCoachmarkAction(self);
+}
+
+void HookCoachmarkOnEnable(void* self, const void* method) {
+    origCoachmarkOnEnable(self, method);
+    SanitizeCoachmarkAction(self);
 }
 
 // In-game rumble / haptic bridge (InputManager & HapticManager -> JuegoActivity via JNI)
@@ -1746,10 +2087,12 @@ void InstallRemainingHooksOnMainThread() {
     // 4. SosPixelPerfectCamera & CameraResolutionController (optional)
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "SosPixelPerfectCamera")) {
         g_hasSosStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offSosStretch);
+        g_hasSosRefSize = il2cpp::FindFieldOffset(cls, "referenceSize", g_offSosRefSize);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookSosDoThing, &origSosDoThing, "SosPixelPerfectCamera.DoThing");
     }
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "CameraResolutionController")) {
         g_hasCamResStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offCamResStretch);
+        g_hasCamResRefSize = il2cpp::FindFieldOffset(cls, "referenceSize", g_offCamResRefSize);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookCamResDoThing, &origCamResDoThing, "CameraResolutionController.DoThing");
     }
 
@@ -1769,17 +2112,22 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "ApplySafeArea", 1), HookSafeAreaApply, &origSafeAreaApply, "SafeAreaContainer.ApplySafeArea");
     }
 
-    // 8. InGameTouchUI (handheld control toggle)
+    // 8. InGameTouchUI (handheld control toggle + strict back-arrow hiding)
     if (auto* cls = il2cpp::FindClass("", "InGameTouchUI")) {
         g_hasTouchLockedHidden = il2cpp::FindFieldOffset(cls, "<isLockedHidden>k__BackingField", g_offTouchLockedHidden);
+        g_hasTouchMenuBackBtn = il2cpp::FindFieldOffset(cls, "menuBackBtn", g_offTouchMenuBackBtn);
+        g_hasTouchActionBackBtn = il2cpp::FindFieldOffset(cls, "actionBackBtn", g_offTouchActionBackBtn);
+        g_hasTouchMainContainer = il2cpp::FindFieldOffset(cls, "mainUIContainer", g_offTouchMainContainer);
         fnTouchHideUI = reinterpret_cast<decltype(fnTouchHideUI)>(il2cpp::FindMethodPtr(cls, "HideUI", 0));
         fnTouchShowUI = reinterpret_cast<decltype(fnTouchShowUI)>(il2cpp::FindMethodPtr(cls, "ShowUI", 0));
         HookFn(reinterpret_cast<void*>(fnTouchShowUI), HookTouchShowUI, &origTouchShowUI, "InGameTouchUI.ShowUI");
         HookFn(il2cpp::FindMethodPtr(cls, "Update", 0), HookTouchUpdate, &origTouchUpdate, "InGameTouchUI.Update");
         HookFn(il2cpp::FindMethodPtr(cls, "OnControllerChanged", 2), HookTouchOnCtrlChanged, &origTouchOnCtrlChanged, "InGameTouchUI.OnControllerChanged");
+        HookFn(il2cpp::FindMethodPtr(cls, "ApplyUIConfig", 2), HookTouchApplyUIConfig, &origTouchApplyUIConfig, "InGameTouchUI.ApplyUIConfig");
+        HookFn(il2cpp::FindMethodPtr(cls, "SetupUI", 1), HookTouchSetupUI, &origTouchSetupUI, "InGameTouchUI.SetupUI");
     }
 
-    // 9. Resolve URP pipeline methods for native RenderScale / UpscaleMethod / MSAA
+    // 9. Resolve URP pipeline & camera AA methods for native RenderScale / UpscaleMethod / MSAA / FXAA / SMAA
     if (auto* clsGs = il2cpp::FindClass("UnityEngine.Rendering", "GraphicsSettings")) {
         fnGraphicsGetCurrentRP = reinterpret_cast<decltype(fnGraphicsGetCurrentRP)>(
             il2cpp::FindMethodPtr(clsGs, "get_currentRenderPipeline", 0));
@@ -1797,6 +2145,23 @@ void InstallRemainingHooksOnMainThread() {
              reinterpret_cast<void*>(fnUrpSetRenderScale),
              reinterpret_cast<void*>(fnUrpSetUpscaleMethod),
              reinterpret_cast<void*>(fnUrpSetMsaa));
+    }
+    if (auto* clsExt = il2cpp::FindClass("UnityEngine.Rendering.Universal", "CameraExtensions")) {
+        fnGetCamData = reinterpret_cast<decltype(fnGetCamData)>(
+            il2cpp::FindMethodPtr(clsExt, "GetUniversalAdditionalCameraData", 1));
+    }
+    if (auto* clsUacd = il2cpp::FindClass("UnityEngine.Rendering.Universal", "UniversalAdditionalCameraData")) {
+        fnCamSetAA = reinterpret_cast<decltype(fnCamSetAA)>(
+            il2cpp::FindMethodPtr(clsUacd, "set_antialiasing", 1));
+        fnCamSetAAQuality = reinterpret_cast<decltype(fnCamSetAAQuality)>(
+            il2cpp::FindMethodPtr(clsUacd, "set_antialiasingQuality", 1));
+        fnCamSetPostProc = reinterpret_cast<decltype(fnCamSetPostProc)>(
+            il2cpp::FindMethodPtr(clsUacd, "set_renderPostProcessing", 1));
+        LOGI("Resolved URP camera AA: ext=%p aa=%p qual=%p pp=%p",
+             reinterpret_cast<void*>(fnGetCamData),
+             reinterpret_cast<void*>(fnCamSetAA),
+             reinterpret_cast<void*>(fnCamSetAAQuality),
+             reinterpret_cast<void*>(fnCamSetPostProc));
     }
 
     // 10. In-game rumble bridge (InputManager & HapticManager -> JuegoActivity via JNI)
@@ -1967,6 +2332,54 @@ void InstallRemainingHooksOnMainThread() {
     if (g_clsPostProcMgr) {
         fnPpGetBright = reinterpret_cast<decltype(fnPpGetBright)>(il2cpp::FindMethodPtr(g_clsPostProcMgr, "GetGameBrightness", 0));
         fnPpSetBright = reinterpret_cast<decltype(fnPpSetBright)>(il2cpp::FindMethodPtr(g_clsPostProcMgr, "SetGameBrightness", 1));
+    }
+
+    // 15. v1.0.15: Quick Menu pause suppression, splash/video aspect fitting, Coachmark sprite fix, and LevelDefinition zone lookup
+    if (auto* cls = il2cpp::FindClass("", "PauseManager")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "OnApplicationPause", 1), HookPauseOnAppPause, &origPauseOnAppPause, "PauseManager.OnApplicationPause");
+        HookFn(il2cpp::FindMethodPtr(cls, "OnApplicationFocus", 1), HookPauseOnAppFocus, &origPauseOnAppFocus, "PauseManager.OnApplicationFocus");
+    }
+    if (auto* clsImg = il2cpp::FindClass("UnityEngine.UI", "Image")) {
+        fnImageSetPreserveAspect = reinterpret_cast<decltype(fnImageSetPreserveAspect)>(
+            il2cpp::FindMethodPtr(clsImg, "set_preserveAspect", 1));
+    }
+    if (auto* cls = il2cpp::FindClass("", "LogoTransitionScreen")) {
+        g_hasLogoImage = il2cpp::FindFieldOffset(cls, "logoImage", g_offLogoImage);
+        HookFn(il2cpp::FindMethodPtr(cls, "Init", 1), HookLogoInit, &origLogoInit, "LogoTransitionScreen.Init");
+        HookFn(il2cpp::FindMethodPtr(cls, "ShowNextImage", 0), HookLogoShowNext, &origLogoShowNext, "LogoTransitionScreen.ShowNextImage");
+    }
+    if (auto* clsVp = il2cpp::FindClass("UnityEngine.Video", "VideoPlayer")) {
+        fnVideoSetAspectRatio = reinterpret_cast<decltype(fnVideoSetAspectRatio)>(
+            il2cpp::FindMethodPtr(clsVp, "set_aspectRatio", 1));
+    }
+    if (auto* cls = il2cpp::FindClass("", "DefaultSoSVideoPlayer")) {
+        g_hasVideoPlayer = il2cpp::FindFieldOffset(cls, "videoPlayer", g_offVideoPlayer);
+        g_hasVideoRawImage = il2cpp::FindFieldOffset(cls, "rawImage", g_offVideoRawImage);
+        HookFn(il2cpp::FindMethodPtr(cls, "PlayVideo", 3), HookVideoPlayVideo, &origVideoPlayVideo, "DefaultSoSVideoPlayer.PlayVideo");
+        HookFn(il2cpp::FindMethodPtr(cls, "OnVideoPrepared", 1), HookVideoOnPrepared, &origVideoOnPrepared, "DefaultSoSVideoPlayer.OnVideoPrepared");
+    }
+    if (auto* cls = il2cpp::FindClass("", "TitleScreen")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "OnEnable", 0), HookTitleScreenOnEnable, &origTitleScreenOnEnable, "TitleScreen.OnEnable");
+    }
+    if (auto* clsTmp = il2cpp::FindClass("TMPro", "TMP_Text")) {
+        fnTmpGetText = reinterpret_cast<decltype(fnTmpGetText)>(il2cpp::FindMethodPtr(clsTmp, "get_text", 0));
+        fnTmpSetText = reinterpret_cast<decltype(fnTmpSetText)>(il2cpp::FindMethodPtr(clsTmp, "set_text", 1));
+    }
+    if (auto* cls = il2cpp::FindClass("", "CoachmarkAction")) {
+        g_hasCoachmarkText = il2cpp::FindFieldOffset(cls, "text", g_offCoachmarkText);
+        HookFn(il2cpp::FindMethodPtr(cls, "Init", 3), HookCoachmarkInit, &origCoachmarkInit, "CoachmarkAction.Init");
+        HookFn(il2cpp::FindMethodPtr(cls, "OnControllerChanged", 1), HookCoachmarkOnCtrl, &origCoachmarkOnCtrl, "CoachmarkAction.OnControllerChanged");
+        HookFn(il2cpp::FindMethodPtr(cls, "OnEnable", 0), HookCoachmarkOnEnable, &origCoachmarkOnEnable, "CoachmarkAction.OnEnable");
+    }
+    if (g_clsLevelMgr) {
+        fnLevelMgrGetDef = reinterpret_cast<decltype(fnLevelMgrGetDef)>(
+            il2cpp::FindMethodPtr(g_clsLevelMgr, "GetLevelDefinition", 1));
+        fnLevelMgrGetCurrentLevel = reinterpret_cast<decltype(fnLevelMgrGetCurrentLevel)>(
+            il2cpp::FindMethodPtr(g_clsLevelMgr, "get_CurrentLevel", 0));
+    }
+    if (auto* cls = il2cpp::FindClass("", "LevelDefinition")) {
+        g_hasLevelDefId = il2cpp::FindFieldOffset(cls, "levelId", g_offLevelDefId);
+        g_hasLevelDefNameLocId = il2cpp::FindFieldOffset(cls, "levelNameLocId", g_offLevelDefNameLocId);
     }
 
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());

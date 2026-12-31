@@ -40,6 +40,7 @@ struct Exports {
     void (*field_static_get_value)(Field* field, void* value) = nullptr;
     void (*field_static_set_value)(Field* field, void* value) = nullptr;
     uint32_t (*array_length)(void* arr) = nullptr;
+    String* (*string_new)(const char* str) = nullptr;
 };
 
 inline Exports g{};
@@ -67,6 +68,7 @@ inline bool Load(void* handle) {
     g.field_static_get_value = reinterpret_cast<decltype(g.field_static_get_value)>(sym("il2cpp_field_static_get_value"));
     g.field_static_set_value = reinterpret_cast<decltype(g.field_static_set_value)>(sym("il2cpp_field_static_set_value"));
     g.array_length = reinterpret_cast<decltype(g.array_length)>(sym("il2cpp_array_length"));
+    g.string_new = reinterpret_cast<decltype(g.string_new)>(sym("il2cpp_string_new"));
 
     return g.domain_get && g.domain_get_assemblies && g.assembly_get_image &&
            g.class_from_name && g.class_get_method_from_name &&

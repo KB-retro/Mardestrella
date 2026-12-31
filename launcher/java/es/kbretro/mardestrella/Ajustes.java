@@ -30,7 +30,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.14";
+    static final String VERSION = "1.0.15";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -56,7 +56,7 @@ final class Ajustes {
     // v1.0.10: Turbo, Auto-backup y Trucos opcionales
     private static final String K_TURBO           = "turbo_mode";         // 0=1x, 1=1.5x, 2=2x, 3=3x
     private static final String K_TURBO_KEY       = "turbo_key";          // 0=Desactivado, 1=L3, 2=R3, 3=L2
-    private static final String K_AUTO_BACKUP     = "auto_backup";        // true por defecto
+    private static final String K_AUTO_BACKUP     = "auto_backup";        // false por defecto
     private static final String K_AUTO_BACKUP_TS  = "auto_backup_ts";
     private static final String K_GOD_MODE        = "cheat_god_mode";
     private static final String K_DMG_MULT        = "cheat_dmg_mult";     // 0=1x, 1=2x, 2=4x, 3=9999
@@ -72,11 +72,14 @@ final class Ajustes {
     private static final String K_VOL_AMBIENCE    = "vol_ambience";       // 0..10 (x10%)
     private static final String K_BRIGHTNESS      = "game_brightness";    // 0..10 (50%..150%)
 
+    // v1.0.15: Mostrar logros ocultos en la pestaña Logros
+    private static final String K_SHOW_HIDDEN_ACH = "show_hidden_ach";
+
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
-    private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..6
+    private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..12
     private static final String K_CRT             = "crt_enabled";
     private static final String K_DITHER          = "dither_enabled";
-    private static final String K_UPSCALER        = "upscaler_mode";      // 0=PixelAA, 1=Point, 2=Bilinear
+    private static final String K_UPSCALER        = "upscaler_mode";      // 0..4
     private static final String K_SHARPNESS       = "sharpness";          // 0=Suave, 1=Media, 2=Alta (intensidad filtro)
     private static final String K_RES_SCALE       = "res_scale";          // kept for JNI signature stability
 
@@ -118,13 +121,21 @@ final class Ajustes {
             "LCD Portátil",
             "Scanlines Limpias",
             "Solsticio Cálido",
-            "Noche Lunar"
+            "Noche Lunar",
+            "Dibujo HD (Suavizado)",
+            "Acuarela / Ilustración",
+            "Anime HD (Vívido)",
+            "Fantasía 16-bit (SNES)",
+            "Cuento Sepia",
+            "Alto Contraste OLED"
     };
 
     static final String[] UPSCALER_ES = {
             "Pixel-AA (Recomendado)",
             "Píxel Puro (Point)",
-            "Suave (Bilineal)"
+            "Suave (Bilineal)",
+            "Suavizado HD (FXAA)",
+            "Dibujo HD (SMAA Alto)"
     };
 
     static final String[] INTENSIDAD_ES = {
@@ -270,16 +281,18 @@ final class Ajustes {
             SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
-                    .putBoolean(K_AUTO_BACKUP, false)
                     .putInt(K_QUICK_LOAD, -1);
+            if (!"1.0.14".equals(prev)) {
+                ed.putBoolean(K_AUTO_BACKUP, false);
+            }
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
                     || "1.0.7".equals(prev) || "1.0.8".equals(prev)
                     || "1.0.9".equals(prev) || "1.0.10".equals(prev)
                     || "1.0.11".equals(prev) || "1.0.12".equals(prev)
-                    || "1.0.13".equals(prev);
+                    || "1.0.13".equals(prev) || "1.0.14".equals(prev);
             if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
                     && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
-                    && !"1.0.13".equals(prev)) {
+                    && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
@@ -943,7 +956,18 @@ final class Ajustes {
     static int brightnessPct(Context c) { return 50 + brightnessIdx(c) * 10; }
     static void setBrightnessIdx(Context c, int v) { putInt(c, K_BRIGHTNESS, Math.max(0, Math.min(10, v))); }
 
+    static boolean mostrarLogrosOcultos(Context c) { return prefs(c).getBoolean(K_SHOW_HIDDEN_ACH, false); }
+    static void setMostrarLogrosOcultos(Context c, boolean v) { putBool(c, K_SHOW_HIDDEN_ACH, v); }
+
     // Restablecimiento por sección
+    static void restablecerJuego(Context c) {
+        prefs(c).edit()
+                .putInt(K_TURBO, 0)
+                .putInt(K_LANGUAGE, 0)
+                .apply();
+        sincronizarIni(c);
+    }
+
     static void restablecerAudio(Context c) {
         prefs(c).edit()
                 .putInt(K_VOL_MASTER, 10)
@@ -961,6 +985,7 @@ final class Ajustes {
         prefs(c).edit()
                 .putInt(K_LANGUAGE, 0)
                 .putBoolean(K_AUTO_BACKUP, false)
+                .putBoolean(K_SHOW_HIDDEN_ACH, false)
                 .putBoolean(K_SAFE_MODE, false)
                 .apply();
         sincronizarIni(c);
@@ -1010,6 +1035,7 @@ final class Ajustes {
     }
 
     static void restablecerTodo(Context c) {
+        restablecerJuego(c);
         restablecerImagen(c);
         restablecerAudio(c);
         restablecerControles(c);

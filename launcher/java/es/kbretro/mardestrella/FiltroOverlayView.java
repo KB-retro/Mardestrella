@@ -24,6 +24,8 @@ final class FiltroOverlayView extends View {
     private BitmapShader trinitronGrilleShader;
     private BitmapShader lcdGridShader;
     private BitmapShader cleanScanShader;
+    private BitmapShader softSnesScanShader;
+    private BitmapShader watercolorPaperShader;
 
     private int lastW = -1, lastH = -1, lastVigKey = -1;
     private RadialGradient cachedVig;
@@ -58,7 +60,9 @@ final class FiltroOverlayView extends View {
                 && pvmScanShader != null
                 && trinitronGrilleShader != null
                 && lcdGridShader != null
-                && cleanScanShader != null) {
+                && cleanScanShader != null
+                && softSnesScanShader != null
+                && watercolorPaperShader != null) {
             return;
         }
         cachedPitch = pitch;
@@ -114,6 +118,35 @@ final class FiltroOverlayView extends View {
                 b.setPixel(0, y, Color.argb(a, 0, 0, 0));
             }
             cleanScanShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        }
+
+        // 5. Fantasía 16-bit (SNES): scanline cálida muy suave
+        {
+            Bitmap b = Bitmap.createBitmap(1, pitch, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < pitch; y++) {
+                int a = (y == pitch - 1) ? 30 : 0;
+                b.setPixel(0, y, Color.argb(a, 18, 10, 24));
+            }
+            softSnesScanShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        }
+
+        // 6. Acuarela / Ilustración: textura procedural sutil de papel / lienzo (64x64)
+        if (watercolorPaperShader == null) {
+            Bitmap b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+            int seed = 0x51A07C13;
+            for (int y = 0; y < 64; y++) {
+                for (int x = 0; x < 64; x++) {
+                    seed = seed * 1664525 + 1013904223;
+                    int n = (seed >>> 24) & 0xFF;
+                    float wave = (float) Math.sin(x * 0.2945) * 0.5f + (float) Math.cos(y * 0.2945) * 0.5f;
+                    int lum = Math.max(0, Math.min(255, Math.round(n * 0.35f + (wave * 0.5f + 0.5f) * 165f)));
+                    boolean warm = lum >= 128;
+                    int a = warm ? Math.round((lum - 128) * 0.14f) : Math.round((128 - lum) * 0.13f);
+                    int col = warm ? Color.argb(a, 255, 246, 226) : Color.argb(a, 54, 42, 32);
+                    b.setPixel(x, y, col);
+                }
+            }
+            watercolorPaperShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         }
     }
 
@@ -207,6 +240,47 @@ final class FiltroOverlayView extends View {
             case 6: // Noche Lunar
                 canvas.drawColor(Color.argb(clampAlpha(20f, mult), 86, 168, 255));
                 ensureVignette(w, h, clampAlpha(72f, mult), Color.rgb(8, 16, 40), 0.56f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 7: // Dibujo HD (Suavizado) — acompañado de GPU Bilineal + SMAA Alto
+                canvas.drawColor(Color.argb(clampAlpha(12f, mult), 255, 250, 242));
+                ensureVignette(w, h, clampAlpha(34f, mult), Color.rgb(28, 22, 24), 0.68f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 8: // Acuarela / Ilustración — textura sutil de papel + GPU Bilineal + SMAA Alto
+                canvas.drawColor(Color.argb(clampAlpha(14f, mult), 252, 244, 224));
+                patternPaint.setShader(watercolorPaperShader);
+                patternPaint.setAlpha(clampAlpha(95f, mult));
+                canvas.drawRect(0, 0, w, h, patternPaint);
+                ensureVignette(w, h, clampAlpha(58f, mult), Color.rgb(28, 22, 34), 0.58f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 9: // Anime HD (Vívido) — acompañado de GPU Bilineal + FXAA
+                canvas.drawColor(Color.argb(clampAlpha(10f, mult), 224, 240, 255));
+                ensureVignette(w, h, clampAlpha(68f, mult), Color.rgb(8, 12, 26), 0.64f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 10: // Fantasía 16-bit (SNES)
+                canvas.drawColor(Color.argb(clampAlpha(14f, mult), 255, 228, 172));
+                patternPaint.setShader(softSnesScanShader);
+                patternPaint.setAlpha(clampAlpha(135f, mult));
+                canvas.drawRect(0, 0, w, h, patternPaint);
+                ensureVignette(w, h, clampAlpha(46f, mult), Color.rgb(14, 10, 22), 0.60f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 11: // Cuento Sepia
+                canvas.drawColor(Color.argb(clampAlpha(26f, mult), 222, 176, 106));
+                ensureVignette(w, h, clampAlpha(82f, mult), Color.rgb(44, 26, 12), 0.52f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 12: // Alto Contraste OLED
+                ensureVignette(w, h, clampAlpha(96f, mult), Color.rgb(0, 0, 0), 0.62f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 

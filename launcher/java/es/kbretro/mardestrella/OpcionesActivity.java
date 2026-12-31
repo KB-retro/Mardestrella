@@ -55,7 +55,6 @@ public class OpcionesActivity extends Activity {
     }
 
     private int seccion = 0;
-    private int vistaJuego = 0; // 0=principal, 1=cargar ranuras
     private int vistaSistema = 0; // 0=principal, 1=créditos
     private int filaIndice = 0;
     private final List<OpcionItem> items = new ArrayList<>();
@@ -209,49 +208,13 @@ public class OpcionesActivity extends Activity {
     }
 
     private void manejarVolver() {
-        if (seccion == SEC_JUEGO && vistaJuego != 0) {
-            vistaJuego = 0;
-            filaIndice = 0;
-            mostrar();
-        } else if (seccion == SEC_SISTEMA && vistaSistema != 0) {
+        if (seccion == SEC_SISTEMA && vistaSistema != 0) {
             vistaSistema = 0;
             filaIndice = 0;
             mostrar();
         } else {
             finish();
         }
-    }
-
-    private void lanzarJuego(int quickLoadSlot) {
-        Ajustes.setPendingQuickLoad(this, quickLoadSlot);
-        Ajustes.limpiarUltimoError(this);
-        Ajustes.iniciarTrace(this, "00: Opciones -> startActivity(JuegoActivity) ql=" + quickLoadSlot);
-        MusicaLanzador.parar();
-        Intent i = new Intent(this, JuegoActivity.class);
-        if (quickLoadSlot >= 0) i.putExtra("quick_load_slot", quickLoadSlot);
-        startActivity(i);
-        finish();
-    }
-
-    private void pintarSelectorCarga() {
-        final Context c = this;
-        for (int s = 0; s <= 4; s++) {
-            final int slot = s;
-            final boolean existe = Ajustes.buscarArchivoRanura(c, slot) != null;
-            String label = (slot == 0 ? "⚡  " : "📂  ") + Ajustes.descripcionRanura(c, slot);
-            botonAccion(label, slot == 0, () -> {
-                if (!existe) {
-                    mostrarAviso(Idioma.t(c, "Esta ranura está vacía."));
-                    return;
-                }
-                lanzarJuego(slot);
-            });
-        }
-        botonAccion(Idioma.t(c, "↩  Volver"), false, () -> {
-            vistaJuego = 0;
-            filaIndice = 0;
-            mostrar();
-        });
     }
 
     private void pintarLogrosOpciones(DisplayMetrics dm) {
@@ -285,6 +248,13 @@ public class OpcionesActivity extends Activity {
         filaInfo(Idioma.t(c, "Guardados / Derrotas"), saves + "  /  " + deaths);
         filaInfo(Idioma.t(c, "Consola detectada"), perfil.nombre);
         filaInfo(Idioma.t(c, "Auto-backup"), autoBak.isEmpty() ? Idioma.t(c, "Sin copia") : autoBak);
+        fila(Idioma.t(c, "Mostrar logros ocultos"), Idioma.ta(c, "No", "Sí"), new Valor() {
+            public int leer() { return Ajustes.mostrarLogrosOcultos(c) ? 1 : 0; }
+            public void poner(int v) {
+                Ajustes.setMostrarLogrosOcultos(c, v == 1);
+                uiHandler.post(OpcionesActivity.this::mostrar);
+            }
+        });
 
         if (logros.isEmpty()) {
             LinearLayout card = new LinearLayout(this);
@@ -317,7 +287,7 @@ public class OpcionesActivity extends Activity {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        boolean ocultar = a.hidden && !a.unlocked;
+        boolean ocultar = a.hidden && !a.unlocked && !Ajustes.mostrarLogrosOcultos(this);
         String titulo = (a.unlocked ? "🏆  " : "🔒  ") + (ocultar ? Idioma.t(this, "Logro oculto") : a.title);
         TextView tvTitle = Estilo.texto(this, titulo, 12.2f, a.unlocked ? Estilo.AMBAR : Estilo.TEXTO, true);
         top.addView(tvTitle, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -480,7 +450,7 @@ public class OpcionesActivity extends Activity {
             t.setBackground(Estilo.pestana(this, activa));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccion = n; vistaJuego = 0; vistaSistema = 0; filaIndice = 0; mostrar(); });
+            t.setOnClickListener(v -> { seccion = n; vistaSistema = 0; filaIndice = 0; mostrar(); });
             t.setFocusable(false);
             pestanas.addView(t, tp);
             if (activa) tabActivaView = t;
@@ -499,33 +469,16 @@ public class OpcionesActivity extends Activity {
 
         switch (seccion) {
             case SEC_JUEGO: {
-                if (vistaJuego == 1) {
-                    pintarSelectorCarga();
-                } else {
-                    botonAccion(Idioma.t(c, "▶  Jugar ahora"), true, () -> lanzarJuego(-1));
-                    botonAccion(Idioma.t(c, "⚡  Inicio rápido (última partida)"), false, () -> {
-                        if (!Ajustes.tienePartidasGuardadas(c)) {
-                            mostrarAviso(Idioma.t(c, "No hay partidas guardadas todavía."));
-                            return;
-                        }
-                        lanzarJuego(0);
-                    });
-                    botonAccion(Idioma.t(c, "📂  Cargar partida"), false, () -> {
-                        vistaJuego = 1;
-                        filaIndice = 0;
-                        mostrar();
-                    });
-                    fila(Idioma.t(c, "Velocidad Turbo"), Idioma.ta(c, Ajustes.TURBO_ES), new Valor() {
-                        public int leer() { return Ajustes.turboMode(c); }
-                        public void poner(int v) { Ajustes.setTurboMode(c, v); }
-                    });
-                    fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
-                        public int leer() { return Ajustes.language(c); }
-                        public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
-                    });
-                    botonAccion(Idioma.t(c, "💾  Copias de seguridad (Backup)"), false,
-                            () -> startActivity(new Intent(this, BackupActivity.class)));
-                }
+                fila(Idioma.t(c, "Velocidad Turbo"), Idioma.ta(c, Ajustes.TURBO_ES), new Valor() {
+                    public int leer() { return Ajustes.turboMode(c); }
+                    public void poner(int v) { Ajustes.setTurboMode(c, v); }
+                });
+                fila(Idioma.t(c, "Idioma"), Idioma.opciones(c), new Valor() {
+                    public int leer() { return Ajustes.language(c); }
+                    public void poner(int v) { Ajustes.setLanguage(c, v); uiHandler.post(OpcionesActivity.this::mostrar); }
+                });
+                botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
+                        confirmarRestablecer(false, () -> Ajustes.restablecerJuego(c), "Ajustes de la sección restablecidos."));
                 break;
             }
 
@@ -878,7 +831,6 @@ public class OpcionesActivity extends Activity {
                 if (now - ultimoAccionMs >= 90L) {
                     ultimoAccionMs = now;
                     seccion = (seccion + (k == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : SECCIONES.length - 1)) % SECCIONES.length;
-                    vistaJuego = 0;
                     vistaSistema = 0;
                     filaIndice = 0;
                     mostrar();

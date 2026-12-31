@@ -149,6 +149,11 @@ public final class MardestrellaBridge {
         try { nativeSetDifficulty(mode); } catch (Throwable t) { Log.e(TAG, "Error en nativeSetDifficulty", t); }
     }
 
+    public static void setQuickMenuOpen(boolean open) {
+        if (!cargado) return;
+        try { nativeSetQuickMenuOpen(open); } catch (Throwable t) { Log.e(TAG, "Error en nativeSetQuickMenuOpen", t); }
+    }
+
     private static native void nativeInit(String configPath);
     private static native void nativeApplyConfig(
             int aspectMode,
@@ -190,4 +195,5 @@ public final class MardestrellaBridge {
     private static native void nativeQuickLoadInGame(int slot);
     private static native void nativeHealParty();
     private static native void nativeSetDifficulty(int mode);
+    private static native void nativeSetQuickMenuOpen(boolean open);
 }

@@ -235,6 +235,23 @@ final class Idioma {
         EN.put("Volumen de los efectos", "SFX volume");
         EN.put("Volumen ambiental", "Ambience volume");
         EN.put("★  Créditos", "★  Credits");
+
+        // v1.0.15: Backup renombrado, logros ocultos, suavizado HD y nuevos filtros
+        EN.put("Guardar partidas (.zip)", "Save backup (.zip)");
+        EN.put("Cargar partidas (.zip)", "Load backup (.zip)");
+        EN.put("Copia guardada correctamente.", "Backup saved successfully.");
+        EN.put("Copia cargada correctamente.", "Backup loaded successfully.");
+        EN.put("Error al guardar la copia.", "Failed to save backup.");
+        EN.put("Error al cargar la copia.", "Failed to load backup.");
+        EN.put("Mostrar logros ocultos", "Show hidden achievements");
+        EN.put("Suavizado HD (FXAA)", "HD Smoothing (FXAA)");
+        EN.put("Dibujo HD (SMAA Alto)", "HD Drawing (SMAA High)");
+        EN.put("Dibujo HD (Suavizado)", "HD Drawing (Smoothed)");
+        EN.put("Acuarela / Ilustración", "Watercolor / Illustration");
+        EN.put("Anime HD (Vívido)", "HD Anime (Vivid)");
+        EN.put("Fantasía 16-bit (SNES)", "16-bit Fantasy (SNES)");
+        EN.put("Cuento Sepia", "Storybook Sepia");
+        EN.put("Alto Contraste OLED", "OLED High Contrast");
     }
 
     private Idioma() {}

@@ -69,7 +69,7 @@ public class BackupActivity extends Activity {
         lpe.bottomMargin = Estilo.dp(this, 16);
         panel.addView(estado, lpe);
 
-        Button btnExp = Estilo.boton(this, Idioma.t(this, "Exportar partidas (.zip)"), true);
+        Button btnExp = Estilo.boton(this, Idioma.t(this, "Guardar partidas (.zip)"), true);
         btnExp.setOnClickListener(v -> {
             filaIndice = 0;
             enfocarActual();
@@ -81,7 +81,7 @@ public class BackupActivity extends Activity {
         });
         Estilo.foco(btnExp, 8, () -> filaIndice = 0);
 
-        Button btnImp = Estilo.boton(this, Idioma.t(this, "Importar partidas (.zip)"), false);
+        Button btnImp = Estilo.boton(this, Idioma.t(this, "Cargar partidas (.zip)"), false);
         btnImp.setOnClickListener(v -> {
             filaIndice = 1;
             enfocarActual();
@@ -92,56 +92,20 @@ public class BackupActivity extends Activity {
         });
         Estilo.foco(btnImp, 8, () -> filaIndice = 1);
 
-        String autoFecha = Ajustes.fechaAutoBackup(this);
-        String txtRestoreAuto = Idioma.t(this, "⚡  Restaurar copia automática")
-                + (autoFecha.isEmpty() ? "" : ("  (" + autoFecha + ")"));
-        Button btnAutoRestore = Estilo.boton(this, txtRestoreAuto, false);
-        btnAutoRestore.setOnClickListener(v -> {
-            filaIndice = 2;
-            enfocarActual();
-            int n = Ajustes.restaurarAutoBackup(this);
-            if (n > 0) {
-                estado.setText(Idioma.t(this, "Copia automática restaurada.") + " (" + n + ")");
-            } else if (n == 0) {
-                estado.setText(Idioma.t(this, "No hay copia automática todavía."));
-            } else {
-                estado.setText(Idioma.t(this, "Error al restaurar la copia automática."));
-            }
-        });
-        Estilo.foco(btnAutoRestore, 8, () -> filaIndice = 2);
-
-        Button btnAutoSave = Estilo.boton(this, Idioma.t(this, "⚡  Crear copia automática ahora"), false);
-        btnAutoSave.setOnClickListener(v -> {
-            filaIndice = 3;
-            enfocarActual();
-            int n = Ajustes.crearAutoBackup(this);
-            if (n > 0) {
-                String f = Ajustes.fechaAutoBackup(this);
-                btnAutoRestore.setText(Idioma.t(this, "⚡  Restaurar copia automática")
-                        + (f.isEmpty() ? "" : ("  (" + f + ")")));
-                estado.setText(Idioma.t(this, "Copia automática creada.") + " (" + n + ")");
-            } else {
-                estado.setText(Idioma.t(this, "No se encontraron partidas en el almacenamiento de la app."));
-            }
-        });
-        Estilo.foco(btnAutoSave, 8, () -> filaIndice = 3);
-
         Button btnVolver = Estilo.boton(this, Idioma.t(this, "Volver"), false);
         btnVolver.setOnClickListener(v -> {
-            filaIndice = 4;
+            filaIndice = 2;
             enfocarActual();
             finish();
         });
-        Estilo.foco(btnVolver, 8, () -> filaIndice = 4);
+        Estilo.foco(btnVolver, 8, () -> filaIndice = 2);
 
-        botones = new Button[] { btnExp, btnImp, btnAutoRestore, btnAutoSave, btnVolver };
+        botones = new Button[] { btnExp, btnImp, btnVolver };
 
         LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(-1, -2);
         lpBtn.setMargins(Estilo.dp(this, 10), Estilo.dp(this, 5), Estilo.dp(this, 10), Estilo.dp(this, 5));
         panel.addView(btnExp, lpBtn);
         panel.addView(btnImp, lpBtn);
-        panel.addView(btnAutoRestore, lpBtn);
-        panel.addView(btnAutoSave, lpBtn);
         panel.addView(btnVolver, lpBtn);
 
         int[] sz = Estilo.tamanoPanel(this, true);
@@ -149,6 +113,12 @@ public class BackupActivity extends Activity {
         setContentView(raiz);
         Estilo.pantallaCompleta(this);
         enfocarActual();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Estilo.pantallaCompleta(this);
+        MusicaLanzador.entrar(this);
     }
 
     @Override protected void onDestroy() {
@@ -197,10 +167,10 @@ public class BackupActivity extends Activity {
                 int[] count = { 0 };
                 addDirToZip(root, root, zos, count);
                 estado.setText(count[0] > 0
-                        ? Idioma.t(this, "Copia exportada correctamente.") + " (" + count[0] + ")"
+                        ? Idioma.t(this, "Copia guardada correctamente.") + " (" + count[0] + ")"
                         : Idioma.t(this, "No se encontraron partidas en el almacenamiento de la app."));
             } catch (Throwable t) {
-                estado.setText(Idioma.t(this, "Error al exportar la copia."));
+                estado.setText(Idioma.t(this, "Error al guardar la copia."));
             }
         } else if (req == REQ_IMPORT) {
             try (InputStream is = getContentResolver().openInputStream(uri);
@@ -221,9 +191,9 @@ public class BackupActivity extends Activity {
                     }
                     count++;
                 }
-                estado.setText(Idioma.t(this, "Copia importada correctamente.") + " (" + count + ")");
+                estado.setText(Idioma.t(this, "Copia cargada correctamente.") + " (" + count + ")");
             } catch (Throwable t) {
-                estado.setText(Idioma.t(this, "Error al importar la copia."));
+                estado.setText(Idioma.t(this, "Error al cargar la copia."));
             }
         }
     }

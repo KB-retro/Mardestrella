@@ -303,6 +303,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     @Override protected void onDestroy() {
         detenerVibracion();
+        MardestrellaBridge.setQuickMenuOpen(false);
         if (instancia == this) instancia = null;
         fpsLoopActivo = false;
         uiHandler.removeCallbacks(iniciarBridgeDiferido);
@@ -367,6 +368,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             if (bridgeIniciado) MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
             if (menuAbierto && mUnityPlayer != null) {
+                MardestrellaBridge.setQuickMenuOpen(true);
                 mUnityPlayer.pause();
             }
             Ajustes.anotarTrace(this, "09: onResume done");
@@ -624,6 +626,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             overlayMenu.bringToFront();
         }
         try {
+            MardestrellaBridge.setQuickMenuOpen(true);
             if (mUnityPlayer != null) mUnityPlayer.pause();
         } catch (Throwable ignored) {}
     }
@@ -639,6 +642,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         try {
             if (mUnityPlayer != null) mUnityPlayer.resume();
         } catch (Throwable ignored) {}
+        MardestrellaBridge.setQuickMenuOpen(false);
         Estilo.pantallaCompleta(this);
         aplicarLive();
     }
@@ -1077,6 +1081,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         filaInfo(Idioma.t(c, "Guardados / Derrotas"), saves + "  /  " + deaths);
         filaInfo(Idioma.t(c, "Consola detectada"), perfil.nombre);
         filaInfo(Idioma.t(c, "Auto-backup"), autoBak.isEmpty() ? Idioma.t(c, "Sin copia") : autoBak);
+        filaOpcion(Idioma.t(c, "Mostrar logros ocultos"), Idioma.ta(c, "No", "Sí"), new Valor() {
+            public int leer() { return Ajustes.mostrarLogrosOcultos(c) ? 1 : 0; }
+            public void poner(int v) {
+                Ajustes.setMostrarLogrosOcultos(c, v == 1);
+                uiHandler.post(JuegoActivity.this::pintarSeccionMenu);
+            }
+        });
 
         if (logros.isEmpty()) {
             LinearLayout card = new LinearLayout(this);
@@ -1109,7 +1120,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        boolean ocultar = a.hidden && !a.unlocked;
+        boolean ocultar = a.hidden && !a.unlocked && !Ajustes.mostrarLogrosOcultos(this);
         String titulo = (a.unlocked ? "🏆  " : "🔒  ") + (ocultar ? Idioma.t(this, "Logro oculto") : a.title);
         TextView tvTitle = Estilo.texto(this, titulo, 12.2f, a.unlocked ? Estilo.AMBAR : Estilo.TEXTO, true);
         top.addView(tvTitle, new LinearLayout.LayoutParams(0, -2, 1f));

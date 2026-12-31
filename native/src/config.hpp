@@ -21,10 +21,10 @@ struct ModConfig {
     // 0=Auto, 1=Siempre, 2=Desactivados
     std::atomic<int> touchMode{0};
     // Pixel-art visual filters & real URP scaling mode
-    std::atomic<int> visualFilter{0};   // 0..6
+    std::atomic<int> visualFilter{0};   // 0..12
     std::atomic<bool> crtEnabled{false};
     std::atomic<bool> ditherEnabled{false};
-    std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear
+    std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear, 3=FXAA+Bilinear, 4=SMAA High+Bilinear
     std::atomic<int> sharpness{1};      // 0=Suave, 1=Media, 2=Alta (filter intensity)
     std::atomic<int> resScaleIdx{2};    // kept for JNI signature stability (URP renderScale forced to 1.0)
     std::atomic<int> pendingQuickLoad{-1};       // -1=none, 0=latest/auto, 1..9=slot 0..8
@@ -47,6 +47,9 @@ struct ModConfig {
     std::atomic<int> volAmbience{100};           // 0..100
     std::atomic<int> brightness{100};            // 50..150 (100 = default)
     std::atomic<int> gameLang{0};                // 0=Auto/Keep, 1=ES(7), 2=EN(0)
+    // v1.0.15: suppress native PauseManager when Quick Menu pauses/resumes UnityPlayer
+    std::atomic<bool> quickMenuOpen{false};
+    std::atomic<int64_t> quickMenuCloseTimeMs{0};
     std::atomic<uint32_t> gameOptsGen{1};
     std::atomic<uint32_t> generation{1};
 };
@@ -111,10 +114,10 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
     if (targetFps != 30 && targetFps != 60 && targetFps != 120) targetFps = 60;
     g.targetFps.store(targetFps, std::memory_order_relaxed);
     g.touchMode.store(std::clamp(touchMode, 0, 2), std::memory_order_relaxed);
-    g.visualFilter.store(std::clamp(visualFilter, 0, 6), std::memory_order_relaxed);
+    g.visualFilter.store(std::clamp(visualFilter, 0, 12), std::memory_order_relaxed);
     g.crtEnabled.store(crtEnabled, std::memory_order_relaxed);
     g.ditherEnabled.store(ditherEnabled, std::memory_order_relaxed);
-    g.upscalerMode.store(std::clamp(upscalerMode, 0, 2), std::memory_order_relaxed);
+    g.upscalerMode.store(std::clamp(upscalerMode, 0, 4), std::memory_order_relaxed);
     g.sharpness.store(std::clamp(sharpness, 0, 2), std::memory_order_relaxed);
     g.resScaleIdx.store(std::clamp(resScaleIdx, 0, 4), std::memory_order_relaxed);
     g.generation.fetch_add(1, std::memory_order_release);

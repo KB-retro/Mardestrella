@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <jni.h>
 #include <string>
+#include <time.h>
 
 #define LOG_TAG "Mardestrella"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -259,6 +260,19 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeApplyGameOptions(
     config::ApplyGameOptions(volMaster, volMusic, volSfx, volAmbience, brightness, gameLang);
     LOGI("GameOptions updated live: master=%d music=%d sfx=%d amb=%d bright=%d lang=%d",
          volMaster, volMusic, volSfx, volAmbience, brightness, gameLang);
+}
+
+JNIEXPORT void JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeSetQuickMenuOpen(JNIEnv*, jclass, jboolean open) {
+    const bool isOpen = (open == JNI_TRUE);
+    config::g.quickMenuOpen.store(isOpen, std::memory_order_release);
+    if (!isOpen) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        const int64_t nowMs = static_cast<int64_t>(ts.tv_sec) * 1000LL + (ts.tv_nsec / 1000000LL);
+        config::g.quickMenuCloseTimeMs.store(nowMs, std::memory_order_release);
+    }
+    LOGI("QuickMenu open=%d", isOpen ? 1 : 0);
 }
 
 } // extern "C"
