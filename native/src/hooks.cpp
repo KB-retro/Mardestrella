@@ -35,6 +35,11 @@ struct Vec2Int {
     bool IsValid() const { return x > 0 && y > 0; }
 };
 
+namespace jni_bridge {
+void TriggerVibration(float intensity, float durationSec, int motorIndex);
+void StopVibration();
+}
+
 namespace {
 
 constexpr float kGameW = 640.0f;
@@ -121,7 +126,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.6 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.7 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -299,6 +304,7 @@ inline float TargetAspect(Vec2Int screen) {
         case 2: return 16.0f / 9.0f;
         case 3: return 16.0f / 10.0f;
         case 4: return 3.0f / 2.0f;
+        case 5: return 1.0f;
         default:
             return (screen.y > 0) ? (static_cast<float>(screen.x) / static_cast<float>(screen.y)) : kGameAspect;
     }
@@ -307,7 +313,9 @@ inline float TargetAspect(Vec2Int screen) {
 inline Vec2Int ComputeUiSize(Vec2Int screen) {
     const float aspect = TargetAspect(screen);
     Vec2Int out;
-    if (std::fabs(aspect - (4.0f / 3.0f)) < 0.01f) {
+    if (std::fabs(aspect - 1.0f) < 0.01f) {
+        out = {640, 640};
+    } else if (std::fabs(aspect - (4.0f / 3.0f)) < 0.01f) {
         out = {640, 480};
     } else if (aspect >= kGameAspect) {
         out = {RoundToEven(kGameH * aspect), 360};
@@ -606,6 +614,54 @@ void HookTouchOnCtrlChanged(void* self, void* player, void* controller, const vo
     origTouchOnCtrlChanged(self, player, controller, method);
 }
 
+// In-game rumble / haptic bridge (InputManager & HapticManager -> JuegoActivity via JNI)
+thread_local bool g_inRumbleHook = false;
+void (*origRumbleAll)(void* self, float strength, float duration, const void* method) = nullptr;
+void (*origRumbleCtrl)(void* self, void* player, float strength, float duration, const void* method) = nullptr;
+void (*origStopRumbleAll)(void* self, const void* method) = nullptr;
+void (*origStopRumbleCtrl)(void* self, void* player, const void* method) = nullptr;
+void (*origHapticVibrate)(float duration, const void* method) = nullptr;
+
+void HookRumbleAll(void* self, float strength, float duration, const void* method) {
+    const bool outer = !g_inRumbleHook;
+    if (outer) {
+        g_inRumbleHook = true;
+        jni_bridge::TriggerVibration(strength, duration, 0);
+    }
+    origRumbleAll(self, strength, duration, method);
+    if (outer) g_inRumbleHook = false;
+}
+
+void HookRumbleCtrl(void* self, void* player, float strength, float duration, const void* method) {
+    const bool outer = !g_inRumbleHook;
+    if (outer) {
+        g_inRumbleHook = true;
+        jni_bridge::TriggerVibration(strength, duration, 0);
+    }
+    origRumbleCtrl(self, player, strength, duration, method);
+    if (outer) g_inRumbleHook = false;
+}
+
+void HookStopRumbleAll(void* self, const void* method) {
+    jni_bridge::StopVibration();
+    origStopRumbleAll(self, method);
+}
+
+void HookStopRumbleCtrl(void* self, void* player, const void* method) {
+    jni_bridge::StopVibration();
+    origStopRumbleCtrl(self, player, method);
+}
+
+void HookHapticVibrate(float duration, const void* method) {
+    const bool outer = !g_inRumbleHook;
+    if (outer) {
+        g_inRumbleHook = true;
+        jni_bridge::TriggerVibration(0.85f, duration, 0);
+    }
+    origHapticVibrate(duration, method);
+    if (outer) g_inRumbleHook = false;
+}
+
 void ResolveUnityIcalls() {
     auto icall = [](const char* n) -> void* { return il2cpp::g.resolve_icall(n); };
     fnScreenGetWidth = reinterpret_cast<decltype(fnScreenGetWidth)>(icall("UnityEngine.Screen::get_width"));
@@ -712,6 +768,17 @@ void InstallRemainingHooksOnMainThread() {
              reinterpret_cast<void*>(fnUrpSetRenderScale),
              reinterpret_cast<void*>(fnUrpSetUpscaleMethod),
              reinterpret_cast<void*>(fnUrpSetMsaa));
+    }
+
+    // 10. In-game rumble bridge (InputManager & HapticManager -> JuegoActivity via JNI)
+    if (auto* cls = il2cpp::FindClass("", "InputManager")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "RumbleAllControllers", 2), HookRumbleAll, &origRumbleAll, "InputManager.RumbleAllControllers(2)");
+        HookFn(il2cpp::FindMethodPtr(cls, "RumbleController", 3), HookRumbleCtrl, &origRumbleCtrl, "InputManager.RumbleController(3)");
+        HookFn(il2cpp::FindMethodPtr(cls, "StopRumbleAllControllers", 0), HookStopRumbleAll, &origStopRumbleAll, "InputManager.StopRumbleAllControllers");
+        HookFn(il2cpp::FindMethodPtr(cls, "StopRumbleController", 1), HookStopRumbleCtrl, &origStopRumbleCtrl, "InputManager.StopRumbleController");
+    }
+    if (auto* cls = il2cpp::FindClass("", "HapticManager")) {
+        HookFn(il2cpp::FindMethodPtr(cls, "Vibrate", 1), HookHapticVibrate, &origHapticVibrate, "HapticManager.Vibrate");
     }
 
     LOGI("Mardestrella hooks installed: %d total", g_hookCount.load());

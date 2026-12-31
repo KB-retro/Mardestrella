@@ -10,7 +10,7 @@
 namespace config {
 
 struct ModConfig {
-    // 0=Auto (screen), 1=4:3, 2=16:9, 3=16:10, 4=3:2
+    // 0=Auto (screen), 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
     std::atomic<int> aspectMode{0};
     // Camera zoom percentage (75..125 => 0.75x..1.25x, 100 = native 360p height)
     std::atomic<int> fovX100{100};
@@ -59,7 +59,7 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
                         bool ignoreSafeArea, bool pixelStretch, int targetFps, int touchMode,
                         int visualFilter, bool crtEnabled, bool ditherEnabled,
                         int upscalerMode, int sharpness, int resScaleIdx) {
-    g.aspectMode.store(std::clamp(aspectMode, 0, 4), std::memory_order_relaxed);
+    g.aspectMode.store(std::clamp(aspectMode, 0, 5), std::memory_order_relaxed);
     g.fovX100.store(std::clamp(fovX100, 75, 125), std::memory_order_relaxed);
     g.hideCutsceneBars.store(hideCutsceneBars, std::memory_order_relaxed);
     g.ignoreSafeArea.store(ignoreSafeArea, std::memory_order_relaxed);

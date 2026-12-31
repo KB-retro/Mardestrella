@@ -32,6 +32,7 @@ final class Idioma {
         EN.put("Estirar", "Stretch");
         EN.put("Auto (Pantalla)", "Auto (Screen)");
         EN.put("4:3 Real", "True 4:3");
+        EN.put("1:1 (Cuadrado)", "1:1 (Square)");
         EN.put("Cancelar", "Cancel");
         EN.put("Restablecer", "Reset");
         EN.put("Cerrar", "Close");

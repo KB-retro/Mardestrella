@@ -92,9 +92,7 @@ public class OpcionesActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Estilo.panel(this));
-        boolean esCuad = Estilo.esPantallaCuadrada(this);
-        panel.setPadding(Estilo.dp(this, esCuad ? 20 : 24), Estilo.dp(this, esCuad ? 18 : 20),
-                Estilo.dp(this, esCuad ? 20 : 24), Estilo.dp(this, esCuad ? 16 : 18));
+        Estilo.aplicarPaddingPanel(panel, this);
 
         LinearLayout cabecera = new LinearLayout(this);
         cabecera.setOrientation(LinearLayout.HORIZONTAL);
@@ -145,7 +143,7 @@ public class OpcionesActivity extends Activity {
         ayuda = Estilo.texto(this, Ajustes.ayudaOpciones(this), 12, Estilo.TEXTO, false);
         ayuda.setGravity(Gravity.CENTER);
         ayuda.setBackground(Estilo.barra(this));
-        ayuda.setPadding(Estilo.dp(this, 18), Estilo.dp(this, 7), Estilo.dp(this, 18), Estilo.dp(this, 7));
+        ayuda.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 7), Estilo.dp(this, 22), Estilo.dp(this, 7));
         panel.addView(ayuda, new LinearLayout.LayoutParams(-1, -2));
 
         int[] sz = Estilo.tamanoPanel(this, false);
@@ -211,19 +209,28 @@ public class OpcionesActivity extends Activity {
         desplazar.scrollTo(0, 0);
         ayuda.setText(Ajustes.ayudaOpciones(this));
 
+        boolean es11 = Estilo.esPantallaUnoAUno(this);
         boolean esCuad = Estilo.esPantallaCuadrada(this);
+        int tabH = Estilo.dp(this, 34);
+        int tabPadH = Estilo.dp(this, es11 ? 8 : (esCuad ? 11 : 16));
         pestanas.removeAllViews();
         for (int i = 0; i < SECCIONES.length; i++) {
             final int n = i;
-            TextView t = Estilo.texto(this, Idioma.t(this, SECCIONES[i]), esCuad ? 11.4f : 13.0f,
-                    i == seccion ? Estilo.AMBAR : Estilo.TENUE, true);
-            t.setShadowLayer(4, 0, 1, Color.argb(200, 0, 0, 0));
-            t.setPadding(Estilo.dp(this, esCuad ? 9 : 15), Estilo.dp(this, 8), Estilo.dp(this, esCuad ? 9 : 15), Estilo.dp(this, 8));
-            t.setBackground(Estilo.pestana(this, i == seccion));
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            boolean activa = (i == seccion);
+            TextView t = Estilo.texto(this, Idioma.t(this, SECCIONES[i]), es11 ? 10.6f : (esCuad ? 11.4f : 12.8f),
+                    activa ? Color.rgb(255, 245, 212) : Color.rgb(206, 216, 232), true);
+            t.setShadowLayer(4, 0, 1, Color.argb(210, 0, 0, 0));
+            t.setGravity(Gravity.CENTER);
+            t.setIncludeFontPadding(false);
+            t.setSingleLine(true);
+            t.setMinHeight(tabH);
+            t.setMinimumHeight(tabH);
+            t.setPadding(tabPadH, 0, tabPadH, 0);
+            t.setBackground(Estilo.pestana(this, activa));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
             t.setOnClickListener(v -> { seccion = n; filaIndice = 0; mostrar(); });
-            Estilo.foco(t, 8, null);
+            t.setFocusable(false);
             pestanas.addView(t, tp);
         }
 
@@ -303,7 +310,7 @@ public class OpcionesActivity extends Activity {
             case SEC_IMAGEN: {
                 final TextView[] resPreview = new TextView[1];
                 fila(Idioma.t(c, "Relación de aspecto"),
-                        Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2"),
+                        Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2", "1:1 (Cuadrado)"),
                         new Valor() {
                             public int leer() { return Ajustes.aspectMode(c); }
                             public void poner(int v) {
@@ -370,8 +377,11 @@ public class OpcionesActivity extends Activity {
                 fila(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
                     public void poner(int v) {
-                        Ajustes.setVibracion(c, v == 1);
-                        if (v == 1) JuegoActivity.probarVibracion(c);
+                        boolean on = (v == 1);
+                        Ajustes.setVibracion(c, on);
+                        JuegoActivity.setVibracionActiva(on);
+                        if (on) JuegoActivity.probarVibracion(c);
+                        else JuegoActivity.detenerVibracion();
                     }
                 });
                 botonAccion(Idioma.t(c, "📳  Probar vibración"), false, () -> {
@@ -492,7 +502,8 @@ public class OpcionesActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(Estilo.fila(this));
-        row.setPadding(Estilo.dp(this, 18), Estilo.dp(this, 10), Estilo.dp(this, 18), Estilo.dp(this, 10));
+        row.setMinimumHeight(Estilo.dp(this, 42));
+        row.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 10), Estilo.dp(this, 22), Estilo.dp(this, 10));
 
         TextView tvLabel = Estilo.texto(this, label, 13.5f, Estilo.TEXTO, true);
         row.addView(tvLabel, new LinearLayout.LayoutParams(0, -2, 1f));

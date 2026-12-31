@@ -6,11 +6,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -39,7 +41,10 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /** Activity de juego: aloja UnityPlayer directamente, carga libmardestrella.so, filtros visuales y Menú Rápido. */
 public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEvents {
@@ -59,6 +64,15 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     protected UnityPlayer mUnityPlayer;
+
+    // Estado compartido de vibración (RG477M / mandos USB-BT / JNI desde libmardestrella.so)
+    private static volatile JuegoActivity instancia;
+    private static volatile boolean vibracionPrefCache = true;
+    private static Boolean cacheConsolaBinaria = null;
+    private static final float[] motorNivel = { 0f, 0f };
+    private static final long[] motorFinMs = { 0L, 0L };
+    private static long ultimaVibraMs = 0L;
+    private static float ultimaVibraInt = 0f;
 
     private FiltroOverlayView filtroOverlay;
     private FrameLayout overlayMenu;
@@ -203,6 +217,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     @Override protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        instancia = this;
+        vibracionPrefCache = Ajustes.vibracion(this);
         Ajustes.migrarVersion(this);
         Ajustes.anotarTrace(this, "01: JuegoActivity.onCreate enter safeMode=" + Ajustes.safeMode(this));
         instalarCrashHandlerJava();
@@ -264,6 +280,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     @Override protected void onDestroy() {
+        detenerVibracion();
+        if (instancia == this) instancia = null;
         fpsLoopActivo = false;
         uiHandler.removeCallbacks(iniciarBridgeDiferido);
         Estilo.desregistrarBack(this, backCallbackToken);
@@ -298,6 +316,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     @Override protected void onPause() {
+        detenerVibracion();
         fpsLoopActivo = false;
         if (filtroOverlay != null) filtroOverlay.detener();
         super.onPause();
@@ -310,6 +329,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     @Override protected void onResume() {
         super.onResume();
+        vibracionPrefCache = Ajustes.vibracion(this);
         Ajustes.anotarTrace(this, "08: onResume enter");
         try {
             Estilo.pantallaCompleta(this);
@@ -405,11 +425,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Estilo.panel(this));
-        card.setPadding(Estilo.dp(this, 24), Estilo.dp(this, 20), Estilo.dp(this, 24), Estilo.dp(this, 18));
+        Estilo.aplicarPaddingPanel(card, this);
 
         LinearLayout cab = new LinearLayout(this);
         cab.setOrientation(LinearLayout.HORIZONTAL);
         cab.setGravity(Gravity.CENTER_VERTICAL);
+        cab.setClipChildren(false);
+        cab.setClipToPadding(false);
         btnVolverMenu = Estilo.botonVolver(this, this::toggleMenu);
         LinearLayout.LayoutParams lpBack = new LinearLayout.LayoutParams(Estilo.dp(this, 42), Estilo.dp(this, 34));
         lpBack.rightMargin = Estilo.dp(this, 6);
@@ -420,9 +442,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         hsv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         hsv.setFillViewport(true);
         hsv.setFocusable(false);
+        hsv.setClipChildren(false);
+        hsv.setClipToPadding(false);
         pestanasMenu = new LinearLayout(this);
         pestanasMenu.setGravity(Gravity.CENTER_HORIZONTAL);
-        pestanasMenu.setPadding(0, Estilo.dp(this, 2), 0, Estilo.dp(this, 4));
+        pestanasMenu.setClipChildren(false);
+        pestanasMenu.setClipToPadding(false);
+        pestanasMenu.setPadding(0, Estilo.dp(this, 4), 0, Estilo.dp(this, 4));
         hsv.addView(pestanasMenu, new FrameLayout.LayoutParams(-2, -2));
         cab.addView(hsv, new LinearLayout.LayoutParams(0, -2, 1f));
         card.addView(cab, new LinearLayout.LayoutParams(-1, -2));
@@ -446,7 +472,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         ayudaMenu = Estilo.texto(this, Ajustes.ayudaOpciones(this), 11, Estilo.TEXTO, false);
         ayudaMenu.setGravity(Gravity.CENTER);
         ayudaMenu.setBackground(Estilo.barra(this));
-        ayudaMenu.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 6), Estilo.dp(this, 16), Estilo.dp(this, 6));
+        ayudaMenu.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 7), Estilo.dp(this, 22), Estilo.dp(this, 7));
         card.addView(ayudaMenu, new LinearLayout.LayoutParams(-1, -2));
 
         int[] tam = Estilo.tamanoPanel(this, true);
@@ -487,6 +513,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     private void abrirMenu() {
+        detenerVibracion();
         menuAbierto = true;
         seccionMenu = 0;
         filaIndice = 0;
@@ -564,26 +591,33 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         itemsMenu.clear();
         ayudaMenu.setText(Ajustes.ayudaOpciones(this));
 
+        boolean es11 = Estilo.esPantallaUnoAUno(this);
         boolean es43 = Estilo.esPantallaCuadrada(this);
+        int tabH = Estilo.dp(this, 34);
+        int tabPadH = Estilo.dp(this, es11 ? 8 : (es43 ? 11 : 15));
         pestanasMenu.removeAllViews();
         for (int i = 0; i < SECCIONES.length; i++) {
             final int n = i;
-            TextView t = Estilo.texto(this, Idioma.t(this, SECCIONES[i]), es43 ? 11.4f : 12.8f,
-                    i == seccionMenu ? Estilo.AMBAR : Estilo.TENUE, true);
-            t.setShadowLayer(4, 0, 1, Color.argb(200, 0, 0, 0));
-            t.setPadding(Estilo.dp(this, es43 ? 8 : 14), Estilo.dp(this, 7), Estilo.dp(this, es43 ? 8 : 14), Estilo.dp(this, 7));
-            t.setBackground(Estilo.pestana(this, i == seccionMenu));
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+            boolean activa = (i == seccionMenu);
+            TextView t = Estilo.texto(this, Idioma.t(this, SECCIONES[i]), es11 ? 10.6f : (es43 ? 11.4f : 12.6f),
+                    activa ? Color.rgb(255, 245, 212) : Color.rgb(206, 216, 232), true);
+            t.setShadowLayer(4, 0, 1, Color.argb(210, 0, 0, 0));
+            t.setGravity(Gravity.CENTER);
+            t.setIncludeFontPadding(false);
+            t.setSingleLine(true);
+            t.setMinHeight(tabH);
+            t.setMinimumHeight(tabH);
+            t.setPadding(tabPadH, 0, tabPadH, 0);
+            t.setBackground(Estilo.pestana(this, activa));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, tabH);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
             t.setOnClickListener(v -> { seccionMenu = n; filaIndice = 0; pintarSeccionMenu(); });
+            t.setFocusable(false);
             pestanasMenu.addView(t, tp);
         }
 
         filasMenu.removeAllViews();
         final Context c = this;
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        int sw = Math.max(dm.widthPixels, dm.heightPixels);
-        int sh = Math.min(dm.widthPixels, dm.heightPixels);
 
         switch (seccionMenu) {
             case 0: // Juego
@@ -604,9 +638,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer todos los ajustes"), false, () ->
                         confirmarRestablecer(true, () -> Ajustes.restablecerTodo(c), "Todos los ajustes restablecidos."));
-                notaMenu(Ajustes.safeMode(c)
-                        ? Idioma.t(c, "Modo seguro activo (sin hooks nativos)")
-                        : MardestrellaBridge.status());
                 break;
 
             case 1: // Sistema
@@ -641,15 +672,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 break;
 
             case 2: // Imagen (adaptada a Sea of Stars)
-                final TextView[] prev = new TextView[1];
                 filaOpcion(Idioma.t(c, "Relación de aspecto"),
-                        Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2"),
+                        Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2", "1:1 (Cuadrado)"),
                         new Valor() {
                             public int leer() { return Ajustes.aspectMode(c); }
                             public void poner(int v) {
                                 Ajustes.setAspectMode(c, v);
                                 aplicarLive();
-                                if (prev[0] != null) prev[0].setText(Ajustes.resumenResolucion(c, sw, sh));
                             }
                         });
                 filaOpcion(Idioma.t(c, "Zoom de cámara"), Idioma.ta(c, Ajustes.FOV_LABELS_ES), new Valor() {
@@ -657,7 +686,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     public void poner(int v) {
                         Ajustes.setFovIndex(c, v);
                         aplicarLive();
-                        if (prev[0] != null) prev[0].setText(Ajustes.resumenResolucion(c, sw, sh));
                     }
                 });
                 filaOpcion(Idioma.t(c, "Filtrado de píxel"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
@@ -693,7 +721,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerImagen(c), "Ajustes de la sección restablecidos."));
-                prev[0] = notaMenu(Ajustes.resumenResolucion(c, sw, sh));
                 break;
 
             default: // Controles
@@ -711,8 +738,11 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 filaOpcion(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
                     public void poner(int v) {
-                        Ajustes.setVibracion(c, v == 1);
-                        if (v == 1) probarVibracion(c);
+                        boolean on = (v == 1);
+                        Ajustes.setVibracion(c, on);
+                        setVibracionActiva(on);
+                        if (on) probarVibracion(c);
+                        else detenerVibracion();
                     }
                 });
                 botonAccion(Idioma.t(c, "📳  Probar vibración"), false, () -> {
@@ -721,8 +751,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
-                notaMenu(Idioma.t(c, "Xbox: botón inferior confirma · Nintendo: botón derecho confirma (A/B y X/Y intercambiados).")
-                        + "\n" + diagnosticarVibracion(c));
                 break;
         }
 
@@ -773,7 +801,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(Estilo.fila(this));
-        row.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 9), Estilo.dp(this, 16), Estilo.dp(this, 9));
+        row.setMinimumHeight(Estilo.dp(this, 42));
+        row.setPadding(Estilo.dp(this, 22), Estilo.dp(this, 10), Estilo.dp(this, 22), Estilo.dp(this, 10));
 
         row.addView(Estilo.texto(this, label, 13f, Estilo.TEXTO, true), new LinearLayout.LayoutParams(0, -2, 1f));
         TextView tvVal = Estilo.texto(this, "", 12.5f, Estilo.AMBAR, true);
@@ -822,14 +851,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         lp.topMargin = Estilo.dp(this, 5);
         lp.bottomMargin = Estilo.dp(this, 5);
         filasMenu.addView(b, lp);
-    }
-
-    private TextView notaMenu(String msg) {
-        TextView t = Estilo.texto(this, msg, 11f, Estilo.TENUE, false);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(Estilo.dp(this, 8), Estilo.dp(this, 5), Estilo.dp(this, 8), Estilo.dp(this, 2));
-        filasMenu.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        return t;
     }
 
     private int remapNintendoKey(int kc) {
@@ -996,32 +1017,58 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         return super.dispatchGenericMotionEvent(event);
     }
 
-    // ---- Vibración (portado de País Coronario) ----
-    static void probarVibracion(Context ctx) {
-        if (ctx == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= 31) {
-                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                if (vm != null) {
-                    Vibrator v = vm.getDefaultVibrator();
-                    if (v != null && v.hasVibrator()) {
-                        v.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
-                        return;
-                    }
-                }
-            }
-            @SuppressWarnings("deprecation")
-            Vibrator v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-            if (v != null && v.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= 26) {
-                    v.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
-                } else {
-                    v.vibrate(180);
-                }
-            }
-        } catch (Throwable ignored) {}
+    // ---- Vibración (portado íntegramente de País Coronario para RG477M / RG Cube / Odin 2 / móviles) ----
+    static void setVibracionActiva(boolean activa) {
+        vibracionPrefCache = activa;
+        if (!activa) detenerVibracion();
     }
 
+    /** Detecta consolas portátiles cuyo motor interno (ERM) suele ser binario on/off (p. ej. RG477M, RG Cube). */
+    private static boolean esConsolaVibracionBinaria() {
+        if (cacheConsolaBinaria != null) return cacheConsolaBinaria;
+        StringBuilder sb = new StringBuilder();
+        try {
+            if (Build.MANUFACTURER != null) sb.append(Build.MANUFACTURER).append(' ');
+            if (Build.BRAND != null) sb.append(Build.BRAND).append(' ');
+            if (Build.MODEL != null) sb.append(Build.MODEL).append(' ');
+            if (Build.DEVICE != null) sb.append(Build.DEVICE).append(' ');
+            if (Build.PRODUCT != null) sb.append(Build.PRODUCT).append(' ');
+            if (Build.HARDWARE != null) sb.append(Build.HARDWARE).append(' ');
+        } catch (Throwable ignored) {}
+        String s = sb.toString().toLowerCase(Locale.ROOT);
+        boolean es = s.contains("anbernic") || s.contains("rg477") || s.contains("rg47")
+                || s.contains("rgcube") || s.contains("rg cube")
+                || s.contains("rg557") || s.contains("rg556") || s.contains("rg406")
+                || s.contains("rg405") || s.contains("rg35") || s.contains("retroid")
+                || s.contains("trimui") || s.contains("powkiddy");
+        cacheConsolaBinaria = es;
+        return es;
+    }
+
+    /** Vibra tanto los mandos conectados como el motor interno del dispositivo (RG477M, Odin 2, móvil). */
+    public static void vibrar(float intensidad, float duracionSeg) {
+        vibrar(intensidad, duracionSeg, 0);
+    }
+
+    public static void vibrar(float intensidad, float duracionSeg, int motorIndex) {
+        JuegoActivity act = instancia;
+        if (act == null || !vibracionPrefCache) return;
+        vibrarConContext(act, intensidad, duracionSeg, motorIndex, false);
+    }
+
+    /** Permite probar la vibración también desde OpcionesActivity (proceso del lanzador). */
+    static void probarVibracion(Context ctx) {
+        if (ctx == null) return;
+        ultimaVibraMs = 0L;
+        ultimaVibraInt = 0f;
+        motorNivel[0] = 0f;
+        motorNivel[1] = 0f;
+        motorFinMs[0] = 0L;
+        motorFinMs[1] = 0L;
+        vibrarConContext(ctx, 1.0f, 0.22f, 0, true);
+    }
+
+    /** Resumen breve del soporte de vibración detectado (para Controles). */
     static String diagnosticarVibracion(Context ctx) {
         int mandosMotor = 0;
         try {
@@ -1030,11 +1077,16 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 if (d == null || d.isVirtual()) continue;
                 int src = d.getSources();
                 if ((src & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
-                        && (src & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) continue;
+                        && (src & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) {
+                    continue;
+                }
                 if (Build.VERSION.SDK_INT >= 31) {
                     VibratorManager vm = d.getVibratorManager();
-                    if (vm != null && (vm.getVibratorIds().length > 0 || vm.getDefaultVibrator().hasVibrator())) {
-                        mandosMotor++;
+                    if (vm != null) {
+                        int[] vids = vm.getVibratorIds();
+                        if ((vids != null && vids.length > 0) || vm.getDefaultVibrator().hasVibrator()) {
+                            mandosMotor++;
+                        }
                     }
                 } else {
                     @SuppressWarnings("deprecation")
@@ -1044,16 +1096,234 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             }
         } catch (Throwable ignored) {}
         boolean sisOk = false;
+        boolean ampOk = false;
+        if (ctx != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    VibratorManager svm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                    if (svm != null) {
+                        int[] ids = svm.getVibratorIds();
+                        if (ids != null && ids.length > 0) {
+                            for (int vid : ids) {
+                                Vibrator v = svm.getVibrator(vid);
+                                if (v != null && v.hasVibrator()) {
+                                    sisOk = true;
+                                    if (v.hasAmplitudeControl()) ampOk = true;
+                                }
+                            }
+                        }
+                        if (!sisOk && svm.getDefaultVibrator().hasVibrator()) {
+                            sisOk = true;
+                            ampOk = svm.getDefaultVibrator().hasAmplitudeControl();
+                        }
+                    }
+                }
+                if (!sisOk) {
+                    @SuppressWarnings("deprecation")
+                    Vibrator sv = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+                    if (sv != null && sv.hasVibrator()) {
+                        sisOk = true;
+                        ampOk = Build.VERSION.SDK_INT >= 26 && sv.hasAmplitudeControl();
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        String sis = sisOk ? (esConsolaVibracionBinaria() || !ampOk ? "OK (on/off)" : "OK (amplitud)") : "No";
+        return "Motor consola: " + sis + " · Mando con motor: " + mandosMotor;
+    }
+
+    static void vibrarConContext(Context ctx, float intensidad, float duracionSeg, int motorIndex, boolean forzarPrueba) {
+        if (ctx == null) return;
+        int idx = (motorIndex == 1) ? 1 : 0;
+        int otro = 1 - idx;
+        float clamped = Math.max(0f, Math.min(1f, intensidad));
+        long now = SystemClock.uptimeMillis();
+
+        if (!forzarPrueba && clamped <= 0.01f) {
+            motorNivel[idx] = 0f;
+            motorFinMs[idx] = 0L;
+            // No cancelar el motor único de consola si el otro canal sigue activo.
+            if (motorNivel[otro] > 0.01f && now < motorFinMs[otro]) {
+                return;
+            }
+            detenerVibracion();
+            return;
+        }
+
+        // En motores únicos internos, distinguir ligeramente canal fuerte (0) y débil (1) sin caer bajo umbral.
+        float scaled = (idx == 1) ? Math.min(1f, Math.max(0.28f, clamped * 0.78f)) : clamped;
+        long rawDurMs = (duracionSeg <= 0f) ? 260L : Math.round(duracionSeg * 1000f);
+        boolean consolaBinaria = esConsolaVibracionBinaria();
+        long minDur = forzarPrueba ? 200L : (consolaBinaria ? (rawDurMs <= 25L ? 44L : 62L) : 24L);
+        long durMs = Math.max(minDur, Math.min(2000L, rawDurMs));
+
+        motorNivel[idx] = clamped;
+        motorFinMs[idx] = now + durMs;
+
+        // Evitar saturar el motor si el juego llama repetidamente con el mismo nivel
+        if (!forzarPrueba && duracionSeg <= 0f && now - ultimaVibraMs < 110L && Math.abs(scaled - ultimaVibraInt) < 0.14f) {
+            return;
+        }
+        ultimaVibraMs = now;
+        ultimaVibraInt = scaled;
+
+        int amp = Math.max(48, Math.min(255, Math.round(scaled * 255f)));
+        int ampWeak = Math.max(40, Math.min(255, Math.round(clamped * 255f)));
+        // Para motores internos ERM/binarios (RG477M, RG Cube, Retroid, etc.) asegurar par máximo para que arranque.
+        int ampSistema = (forzarPrueba || consolaBinaria || scaled >= 0.45f)
+                ? VibrationEffect.DEFAULT_AMPLITUDE
+                : Math.max(185, amp);
+
+        // 1) Mandos físicos (USB / Bluetooth / Odin 2) con soporte de vibrador en InputDevice
         try {
-            if (Build.VERSION.SDK_INT >= 31) {
-                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                sisOk = vm != null && vm.getDefaultVibrator().hasVibrator();
-            } else {
-                @SuppressWarnings("deprecation")
-                Vibrator sv = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-                sisOk = sv != null && sv.hasVibrator();
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice d = InputDevice.getDevice(id);
+                if (d == null || d.isVirtual()) continue;
+                int src = d.getSources();
+                if ((src & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+                        && (src & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) {
+                    continue;
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    VibratorManager vm = d.getVibratorManager();
+                    if (vm != null) {
+                        int[] vids = vm.getVibratorIds();
+                        if (vids != null && vids.length >= 2) {
+                            Vibrator mv = vm.getVibrator(vids[idx]);
+                            dispararVibrador(mv, durMs, idx == 1 ? ampWeak : amp, false);
+                        } else if (vids != null && vids.length == 1) {
+                            dispararVibrador(vm.getVibrator(vids[0]), durMs, amp, false);
+                        } else {
+                            dispararVibrador(vm.getDefaultVibrator(), durMs, amp, false);
+                        }
+                    }
+                } else {
+                    @SuppressWarnings("deprecation")
+                    Vibrator dv = d.getVibrator();
+                    dispararVibrador(dv, durMs, amp, false);
+                }
             }
         } catch (Throwable ignored) {}
-        return "Motor consola: " + (sisOk ? "OK" : "No") + " · Mando con motor: " + mandosMotor;
+
+        // 2) Motor interno del sistema (RG477M / RG Cube / Retroid / Odin 2 / móviles).
+        //    En API 31+ probamos cada ID de VibratorManager y, si ninguno responde, caemos a VIBRATOR_SERVICE.
+        boolean disparoSistema = false;
+        Set<Integer> idsUsados = new HashSet<>();
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager svm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (svm != null) {
+                    int[] vids = svm.getVibratorIds();
+                    if (vids != null && vids.length > 0) {
+                        for (int vid : vids) {
+                            if (idsUsados.add(vid)) {
+                                if (dispararVibrador(svm.getVibrator(vid), durMs, ampSistema, true)) {
+                                    disparoSistema = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!disparoSistema) {
+                        Vibrator def = svm.getDefaultVibrator();
+                        if (def != null && idsUsados.add(def.getId())) {
+                            disparoSistema = dispararVibrador(def, durMs, ampSistema, true);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        if (!disparoSistema) {
+            try {
+                @SuppressWarnings("deprecation")
+                Vibrator sv = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+                dispararVibrador(sv, durMs, ampSistema, true);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean dispararVibrador(Vibrator v, long durMs, int amp, boolean esSistema) {
+        if (v == null || !v.hasVibrator()) return false;
+        int effAmp;
+        if (esSistema && (esConsolaVibracionBinaria() || !v.hasAmplitudeControl() || amp == VibrationEffect.DEFAULT_AMPLITUDE)) {
+            effAmp = VibrationEffect.DEFAULT_AMPLITUDE;
+        } else {
+            effAmp = (Build.VERSION.SDK_INT >= 26 && v.hasAmplitudeControl())
+                    ? amp
+                    : VibrationEffect.DEFAULT_AMPLITUDE;
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 && esSistema) {
+            try {
+                VibrationEffect eff = VibrationEffect.createOneShot(durMs, effAmp);
+                // USAGE_MEDIA evita bloqueos de "vibración táctil" en Android 14 / MediaTek / Anbernic.
+                VibrationAttributes attrs = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_MEDIA);
+                v.vibrate(eff, attrs);
+                return true;
+            } catch (Throwable ignored) {}
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                VibrationEffect eff = VibrationEffect.createOneShot(durMs, effAmp);
+                AudioAttributes aa = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                v.vibrate(eff, aa);
+                return true;
+            } catch (Throwable ignored) {}
+            try {
+                v.vibrate(VibrationEffect.createOneShot(durMs, effAmp));
+                return true;
+            } catch (Throwable ignored) {}
+        }
+        try {
+            v.vibrate(durMs);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void detenerVibracion() {
+        JuegoActivity act = instancia;
+        motorNivel[0] = 0f;
+        motorNivel[1] = 0f;
+        motorFinMs[0] = 0L;
+        motorFinMs[1] = 0L;
+        ultimaVibraMs = 0L;
+        ultimaVibraInt = 0f;
+        try {
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice d = InputDevice.getDevice(id);
+                if (d == null || d.isVirtual()) continue;
+                int src = d.getSources();
+                if ((src & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD
+                        && (src & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) {
+                    continue;
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    VibratorManager vm = d.getVibratorManager();
+                    if (vm != null) vm.cancel();
+                } else {
+                    @SuppressWarnings("deprecation")
+                    Vibrator dv = d.getVibrator();
+                    if (dv != null && dv.hasVibrator()) dv.cancel();
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (act == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager svm = (VibratorManager) act.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (svm != null) svm.cancel();
+            }
+        } catch (Throwable ignored) {}
+        try {
+            @SuppressWarnings("deprecation")
+            Vibrator sv = (Vibrator) act.getSystemService(Context.VIBRATOR_SERVICE);
+            if (sv != null && sv.hasVibrator()) sv.cancel();
+        } catch (Throwable ignored) {}
     }
 }

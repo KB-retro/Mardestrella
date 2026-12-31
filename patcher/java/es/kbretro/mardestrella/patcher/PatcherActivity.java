@@ -10,6 +10,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -22,11 +23,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -47,6 +51,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -54,7 +59,7 @@ import java.util.Locale;
 
 /** App parcheadora BYO de Mardestrella (parchea Sea of Stars directamente en Android, sin PC). */
 public class PatcherActivity extends Activity {
-    private static final String VERSION = "1.0.6";
+    private static final String VERSION = "1.0.7";
     private static final String TARGET_PKG = "com.playdigious.seaofstars";
     private static final String PAYLOAD_DIR = "payload/";
     private static final int REQ_PICK_APK = 7001;
@@ -70,6 +75,10 @@ public class PatcherActivity extends Activity {
     private TextView txtEstado, txtDetalle, txtEspacio;
     private ProgressBar progressBar;
     private Button btnInstalled, btnPick, btnInstall, btnExport, btnClean;
+    private Button[] allButtons;
+    private int focusedIdx = 0;
+    private long ultimoStickMs = 0L;
+    private long ultimoMovMs = 0L;
     private volatile boolean trabajando = false;
     private boolean pendienteInstalar = false;
 
@@ -107,6 +116,13 @@ public class PatcherActivity extends Activity {
         return new File(carpetaPatched(), "tmp_input.apk");
     }
 
+    private boolean esUnoAUno() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int a = Math.max(dm.widthPixels, dm.heightPixels);
+        int b = Math.max(1, Math.min(dm.widthPixels, dm.heightPixels));
+        return ((float) a / b) < 1.15f;
+    }
+
     private boolean esCuadrada() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int a = Math.max(dm.widthPixels, dm.heightPixels);
@@ -142,12 +158,15 @@ public class PatcherActivity extends Activity {
         super.onCreate(savedInstanceState);
         limpiarCachesViejas();
 
+        boolean es11 = esUnoAUno();
+        boolean cuad = esCuadrada();
+
         FrameLayout raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Color.rgb(10, 15, 30));
 
         ImageView fondo = new ImageView(this);
         fondo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Bitmap bg = assetBmp(esCuadrada() ? "fondo_cuadrado.jpg" : "fondo_panoramico.jpg");
+        Bitmap bg = assetBmp(cuad ? "fondo_cuadrado.jpg" : "fondo_panoramico.jpg");
         if (bg != null) fondo.setImageBitmap(bg);
         fondo.setAlpha(0.42f);
         raiz.addView(fondo, new FrameLayout.LayoutParams(-1, -1));
@@ -155,12 +174,11 @@ public class PatcherActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        boolean cuad = esCuadrada();
         Bitmap bmpPanel = assetBmp(cuad ? "marco_panel_43.png" : "marco_panel_169.png");
         if (bmpPanel != null) {
             panel.setBackground(cuad
-                    ? new NineSlicePanel(bmpPanel, 156, 156, 94, 94, dp(42))
-                    : new NineSlicePanel(bmpPanel, 168, 128, 62, 54, dp(44)));
+                    ? new SolsticePanelDrawable(bmpPanel, true, 156, 156, 96, 99, dp(es11 ? 18 : 20))
+                    : new SolsticePanelDrawable(bmpPanel, false, 154, 104, 54, 52, dp(19)));
         } else {
             GradientDrawable g = new GradientDrawable();
             g.setColor(Color.argb(232, 12, 19, 38));
@@ -168,10 +186,11 @@ public class PatcherActivity extends Activity {
             g.setStroke(dp(2), GOLD);
             panel.setBackground(g);
         }
-        int padH = dp(cuad ? 26 : 30);
-        panel.setPadding(padH, dp(20), padH, dp(20));
+        int padH = dp(es11 ? 26 : 30);
+        int padV = dp(es11 ? 24 : 28);
+        panel.setPadding(padH, padV, padH, padV);
 
-        // Header vertical totalmente centrado (icono arriba, título y subtítulo a ancho completo)
+        // Header vertical totalmente centrado dentro del área segura del marco
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -181,39 +200,42 @@ public class PatcherActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(ic);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams lip = new LinearLayout.LayoutParams(dp(42), dp(42));
+            int icSz = dp(es11 ? 36 : 42);
+            LinearLayout.LayoutParams lip = new LinearLayout.LayoutParams(icSz, icSz);
             lip.gravity = Gravity.CENTER_HORIZONTAL;
             lip.bottomMargin = dp(4);
             header.addView(iv, lip);
         }
 
-        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v" + VERSION, 17.5f, GOLD, true);
+        TextView h1 = makeCenteredText("MARDESTRELLA PATCHER v" + VERSION, es11 ? 15.5f : 17.5f, GOLD, true);
         h1.setShadowLayer(6, 0, 1, Color.BLACK);
         header.addView(h1, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView sub = makeCenteredText("Sea of Stars · 4:3 Real + Lanzador + Menú Rápido (BYO)", 11.5f, CYAN, false);
+        TextView sub = makeCenteredText("Sea of Stars · 4:3 / 1:1 Real + Lanzador + Menú Rápido (BYO)", es11 ? 10.5f : 11.5f, CYAN, false);
         LinearLayout.LayoutParams lpsub = new LinearLayout.LayoutParams(-1, -2);
-        lpsub.topMargin = dp(2);
+        lpsub.topMargin = dp(3);
         header.addView(sub, lpsub);
         panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setFillViewport(true);
+        scroll.setFocusable(false);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setGravity(Gravity.CENTER);
-        body.setPadding(dp(8), dp(6), dp(8), dp(6));
+        body.setPadding(dp(6), dp(6), dp(6), dp(6));
         scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
         LinearLayout.LayoutParams lpscroll = new LinearLayout.LayoutParams(-1, 0, 1f);
-        lpscroll.topMargin = dp(4);
-        lpscroll.bottomMargin = dp(4);
+        lpscroll.topMargin = dp(6);
+        lpscroll.bottomMargin = dp(6);
         panel.addView(scroll, lpscroll);
 
-        txtEstado = makeCenteredText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", 13f, TEXT, true);
+        txtEstado = makeCenteredText("Listo para parchear tu copia legal de Sea of Stars (ARM64).", es11 ? 12f : 13f, TEXT, true);
         body.addView(txtEstado, new LinearLayout.LayoutParams(-1, -2));
 
-        txtDetalle = makeCenteredText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", 11f, MUTED, false);
+        txtDetalle = makeCenteredText("Limpia mods de terceros, extrae la música del título del APK e instala Mardestrella. Si ya tienes la versión original instalada, desinstálala antes si Android avisa de firma distinta.", es11 ? 10.2f : 11f, MUTED, false);
         LinearLayout.LayoutParams lpd = new LinearLayout.LayoutParams(-1, -2);
         lpd.topMargin = dp(4);
         lpd.bottomMargin = dp(8);
@@ -254,17 +276,35 @@ public class PatcherActivity extends Activity {
         });
         addBtn(body, btnClean);
 
-        txtEspacio = makeCenteredText("", 11f, MUTED, false);
-        txtEspacio.setPadding(dp(18), dp(7), dp(18), dp(7));
-        Bitmap bmpBar = assetBmp(cuad ? "marco_barra_43.png" : "marco_barra_169.png");
+        allButtons = new Button[] { btnInstalled, btnPick, btnInstall, btnExport, btnClean };
+
+        txtEspacio = makeCenteredText("", es11 ? 10f : 11f, TEXT, false);
+        txtEspacio.setPadding(dp(24), dp(8), dp(24), dp(8));
+        txtEspacio.setShadowLayer(3, 0, 1, Color.BLACK);
+        Bitmap bmpBar = assetBmp("marco_barra_43.png");
         if (bmpBar != null) {
-            txtEspacio.setBackground(new CapDrawable(bmpBar, cuad ? 76 : 160));
+            txtEspacio.setBackground(new SolsticeCapDrawable(bmpBar, 78, 0.10f, 0.10f, false));
+        } else {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(Color.argb(216, 12, 18, 36));
+            g.setCornerRadius(dp(8));
+            g.setStroke(dp(1), GOLD);
+            txtEspacio.setBackground(g);
         }
         panel.addView(txtEspacio, new LinearLayout.LayoutParams(-1, -2));
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int pw = Math.min(dp(cuad ? 520 : 720), Math.round(dm.widthPixels * (cuad ? 0.90f : 0.84f)));
-        int ph = Math.min(dp(cuad ? 460 : 448), Math.round(dm.heightPixels * 0.90f));
+        int pw, ph;
+        if (es11) {
+            pw = Math.round(dm.widthPixels * 0.94f);
+            ph = Math.round(dm.heightPixels * 0.92f);
+        } else if (cuad) {
+            pw = Math.min(dp(540), Math.round(dm.widthPixels * 0.92f));
+            ph = Math.min(dp(470), Math.round(dm.heightPixels * 0.90f));
+        } else {
+            pw = Math.min(dp(740), Math.round(dm.widthPixels * 0.86f));
+            ph = Math.min(dp(460), Math.round(dm.heightPixels * 0.90f));
+        }
         raiz.addView(panel, new FrameLayout.LayoutParams(pw, ph, Gravity.CENTER));
         setContentView(raiz);
         pantallaCompleta();
@@ -300,39 +340,81 @@ public class PatcherActivity extends Activity {
         return tv;
     }
 
+    private void marcarBotonEnfocado(View v, boolean focused) {
+        if (v == null) return;
+        Drawable bg = v.getBackground();
+        if (bg instanceof SolsticeCapDrawable) {
+            ((SolsticeCapDrawable) bg).setFocused(focused);
+        }
+        v.animate().scaleX(focused ? 1.02f : 1f).scaleY(focused ? 1.02f : 1f).setDuration(90).start();
+    }
+
     private Button makeButton(String s, boolean accent) {
+        boolean cuad = esCuadrada();
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, esUnoAUno() ? 12.2f : 13f);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setTextColor(accent ? Color.rgb(16, 22, 38) : TEXT);
+        b.setTextColor(accent ? GOLD : TEXT);
+        b.setShadowLayer(4, 0, 1, Color.argb(210, 0, 0, 0));
         b.setGravity(Gravity.CENTER);
         b.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         b.setIncludeFontPadding(false);
         b.setMinHeight(dp(42));
         b.setMinimumHeight(dp(42));
-        b.setPadding(dp(22), dp(10), dp(22), dp(10));
-        if (accent) {
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(GOLD);
-            g.setCornerRadius(dp(8));
-            g.setStroke(dp(1.5f), Color.rgb(255, 240, 186));
-            b.setBackground(g);
+        b.setPadding(dp(24), dp(10), dp(24), dp(10));
+
+        Bitmap bm = assetBmp(cuad ? "marco_fila_43.png" : "marco_fila_169.png");
+        if (bm != null) {
+            b.setBackground(new SolsticeCapDrawable(bm, cuad ? 54 : 48, 0.14f, 0.14f, true));
         } else {
-            Bitmap bm = assetBmp(esCuadrada() ? "marco_fila_43.png" : "marco_fila_169.png");
-            if (bm != null) b.setBackground(new CapDrawable(bm, esCuadrada() ? 64 : 42));
-            else {
-                GradientDrawable g = new GradientDrawable();
-                g.setColor(Color.rgb(22, 34, 62));
-                g.setCornerRadius(dp(8));
-                g.setStroke(dp(1), GOLD);
-                b.setBackground(g);
-            }
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(Color.rgb(22, 34, 62));
+            g.setCornerRadius(dp(8));
+            g.setStroke(dp(1), accent ? GOLD : CYAN);
+            b.setBackground(g);
         }
         b.setFocusable(true);
-        b.setOnFocusChangeListener((v, has) -> v.animate().scaleX(has ? 1.025f : 1f).scaleY(has ? 1.025f : 1f).setDuration(90).start());
+        b.setFocusableInTouchMode(false);
+        b.setOnFocusChangeListener((v, has) -> {
+            marcarBotonEnfocado(v, has);
+            if (has) {
+                List<Button> vis = botonesActivos();
+                int idx = vis.indexOf(v);
+                if (idx >= 0) focusedIdx = idx;
+            }
+        });
         return b;
+    }
+
+    private List<Button> botonesActivos() {
+        List<Button> list = new ArrayList<>();
+        if (allButtons == null) return list;
+        for (Button b : allButtons) {
+            if (b != null && b.getVisibility() == View.VISIBLE && b.isEnabled()) {
+                list.add(b);
+            }
+        }
+        return list;
+    }
+
+    private void enfocarBoton(int idx) {
+        List<Button> vis = botonesActivos();
+        if (vis.isEmpty()) return;
+        focusedIdx = ((idx % vis.size()) + vis.size()) % vis.size();
+        for (Button b : allButtons) {
+            if (b != null) marcarBotonEnfocado(b, false);
+        }
+        Button sel = vis.get(focusedIdx);
+        marcarBotonEnfocado(sel, true);
+        sel.requestFocus();
+    }
+
+    private void moverFoco(int delta) {
+        List<Button> vis = botonesActivos();
+        if (vis.isEmpty()) return;
+        enfocarBoton(focusedIdx + delta);
     }
 
     private String findInstalledSingleApk() {
@@ -370,7 +452,7 @@ public class PatcherActivity extends Activity {
 
         long free = espacioLibreBytes();
         String freeTxt = free >= 0 ? String.format(Locale.US, "%.1f GB libres", free / (1024.0 * 1024.0 * 1024.0)) : "Espacio desconocido";
-        String appTxt = hasInstalled ? "Sea of Stars instalado detectado" : "Selecciona tu archivo .apk";
+        String appTxt = hasInstalled ? "Sea of Stars detectado" : "Selecciona tu .apk";
         if (hasPatched) {
             double mb = archivoPatched().length() / (1024.0 * 1024.0);
             appTxt = String.format(Locale.US, "APK listo (%.0f MB)", mb);
@@ -378,9 +460,23 @@ public class PatcherActivity extends Activity {
         txtEspacio.setText(appTxt + "  ·  " + freeTxt + "  ·  @Cerebrosolido");
 
         if (!trabajando) {
-            if (hasPatched) btnInstall.requestFocus();
-            else if (hasInstalled) btnInstalled.requestFocus();
-            else btnPick.requestFocus();
+            List<Button> vis = botonesActivos();
+            int targetIdx = 0;
+            if (hasPatched) {
+                int i = vis.indexOf(btnInstall);
+                if (i >= 0) targetIdx = i;
+            } else if (hasInstalled) {
+                int i = vis.indexOf(btnInstalled);
+                if (i >= 0) targetIdx = i;
+            } else {
+                int i = vis.indexOf(btnPick);
+                if (i >= 0) targetIdx = i;
+            }
+            enfocarBoton(targetIdx);
+        } else {
+            for (Button b : allButtons) {
+                if (b != null) marcarBotonEnfocado(b, false);
+            }
         }
     }
 
@@ -562,13 +658,73 @@ public class PatcherActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN
-                && (event.getKeyCode() == KeyEvent.KEYCODE_BACK || event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_B)) {
-            if (trabajando) return true;
-            finish();
+        if (event == null) return super.dispatchKeyEvent(null);
+        int kc = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean primer = event.getRepeatCount() == 0;
+
+        if (kc == KeyEvent.KEYCODE_VOLUME_UP
+                || kc == KeyEvent.KEYCODE_VOLUME_DOWN
+                || kc == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_B) {
+            if (down && primer) {
+                if (!trabajando) finish();
+            }
+            return true;
+        }
+        if (trabajando) return true;
+
+        long now = SystemClock.uptimeMillis();
+        if (kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_W) {
+            if (down && (primer || now - ultimoMovMs >= 170L)) {
+                ultimoMovMs = now;
+                moverFoco(-1);
+            }
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_S) {
+            if (down && (primer || now - ultimoMovMs >= 170L)) {
+                ultimoMovMs = now;
+                moverFoco(1);
+            }
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_BUTTON_A
+                || kc == KeyEvent.KEYCODE_DPAD_CENTER
+                || kc == KeyEvent.KEYCODE_ENTER
+                || kc == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (down && primer) {
+                List<Button> vis = botonesActivos();
+                if (!vis.isEmpty()) {
+                    vis.get(Math.max(0, Math.min(vis.size() - 1, focusedIdx))).performClick();
+                }
+            }
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null && !trabajando) {
+            int src = event.getSource();
+            boolean esMando = (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    || (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+            if (esMando) {
+                float y = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_Y))
+                        ? event.getAxisValue(MotionEvent.AXIS_HAT_Y) : event.getAxisValue(MotionEvent.AXIS_Y);
+                long now = SystemClock.uptimeMillis();
+                if (Math.abs(y) > 0.55f && now - ultimoStickMs >= 190L) {
+                    ultimoStickMs = now;
+                    moverFoco(y > 0f ? 1 : -1);
+                } else if (Math.abs(y) < 0.25f) {
+                    ultimoStickMs = 0L;
+                }
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
     }
 
     private void pantallaCompleta() {
@@ -584,21 +740,55 @@ public class PatcherActivity extends Activity {
         }
     }
 
-    private static final class NineSlicePanel extends Drawable {
+    /** Panel 9-slice mejorado sin deformación (mismo algoritmo que Estilo.PanelDrawable). */
+    private static final class SolsticePanelDrawable extends Drawable {
         private final Bitmap bmp;
-        private final int sx, sy, gx, gy, d;
+        private final boolean mode43;
+        private final int sx, sy, gx, gy;
+        private final float borderPx;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Rect src = new Rect();
         private final RectF dst = new RectF();
 
-        NineSlicePanel(Bitmap bmp, int sx, int sy, int gx, int gy, int d) {
-            this.bmp = bmp; this.sx = sx; this.sy = sy; this.gx = gx; this.gy = gy; this.d = d;
+        SolsticePanelDrawable(Bitmap bmp, boolean mode43, int sx, int sy, int gx, int gy, float borderPx) {
+            this.bmp = bmp;
+            this.mode43 = mode43;
+            this.sx = sx;
+            this.sy = sy;
+            this.gx = gx;
+            this.gy = gy;
+            this.borderPx = borderPx;
         }
 
         private void piece(Canvas c, int l, int t, int r, int b, float dl, float dt, float dr, float db) {
             if (r <= l || b <= t || dr <= dl || db <= dt) return;
-            src.set(l, t, r, b); dst.set(dl, dt, dr, db);
+            src.set(l, t, r, b);
+            dst.set(dl, dt, dr, db);
             c.drawBitmap(bmp, src, dst, p);
+        }
+
+        private void tileH(Canvas c, int srcL, int srcT, int srcR, int srcB, float dl, float dt, float dr, float db, float esc) {
+            float span = dr - dl;
+            int sw = srcR - srcL;
+            if (span <= 0.5f || sw <= 0) return;
+            int n = Math.max(1, Math.round(span / (sw * esc)));
+            for (int i = 0; i < n; i++) {
+                float x0 = dl + span * i / n;
+                float x1 = dl + span * (i + 1) / n;
+                piece(c, srcL, srcT, srcR, srcB, x0, dt, x1, db);
+            }
+        }
+
+        private void tileV(Canvas c, int srcL, int srcT, int srcR, int srcB, float dl, float dt, float dr, float db, float esc) {
+            float span = db - dt;
+            int sh = srcB - srcT;
+            if (span <= 0.5f || sh <= 0) return;
+            int n = Math.max(1, Math.round(span / (sh * esc)));
+            for (int i = 0; i < n; i++) {
+                float y0 = dt + span * i / n;
+                float y1 = dt + span * (i + 1) / n;
+                piece(c, srcL, srcT, srcR, srcB, dl, y0, dr, y1);
+            }
         }
 
         @Override public void draw(Canvas c) {
@@ -606,14 +796,66 @@ public class PatcherActivity extends Activity {
             if (bmp == null || bmp.isRecycled() || b.isEmpty()) return;
             int bw = bmp.getWidth(), bh = bmp.getHeight();
             float maxEsc = Math.min(b.width() / (float) (2 * sx), b.height() / (float) (2 * sy));
-            float esc = Math.min(d / (float) Math.max(sx, sy), maxEsc);
+            float refG = mode43 ? 98f : 53f;
+            float esc = Math.min(borderPx / refG, maxEsc);
             float kw = sx * esc, kh = sy * esc, mx = gx * esc, my = gy * esc;
             int l = b.left, t = b.top, r = b.right, bt = b.bottom;
+
             piece(c, gx, gy, bw - gx, bh - gy, l + mx, t + my, r - mx, bt - my);
-            piece(c, sx, 0, bw - sx, gy, l + kw, t, r - kw, t + my);
-            piece(c, sx, bh - gy, bw - sx, bh, l + kw, bt - my, r - kw, bt);
-            piece(c, 0, sy, gx, bh - sy, l, t + kh, l + mx, bt - kh);
-            piece(c, bw - gx, sy, bw, bh - sy, r - mx, t + kh, r, bt - kh);
+
+            float spanX = (r - kw) - (l + kw);
+            float spanY = (bt - kh) - (t + kh);
+            if (mode43) {
+                int pL = 0, pR = 0;
+                if (spanX >= 476f * esc + 24f) {
+                    pL = 320; pR = 796;
+                } else if (spanX >= 132f * esc + 16f) {
+                    pL = 492; pR = 624;
+                }
+                if (pR > pL) {
+                    float pw = (pR - pL) * esc;
+                    float pl = l + kw + (spanX - pw) * 0.5f;
+                    float pr = pl + pw;
+                    tileH(c, 160, 0, 316, gy, l + kw, t, pl, t + my, esc);
+                    piece(c, pL, 0, pR, gy, pl, t, pr, t + my);
+                    tileH(c, 800, 0, 956, gy, pr, t, r - kw, t + my, esc);
+
+                    tileH(c, 160, bh - gy, 316, bh, l + kw, bt - my, pl, bt, esc);
+                    piece(c, pL, bh - gy, pR, bh, pl, bt - my, pr, bt);
+                    tileH(c, 800, bh - gy, 956, bh, pr, bt - my, r - kw, bt, esc);
+                } else {
+                    tileH(c, 160, 0, 316, gy, l + kw, t, r - kw, t + my, esc);
+                    tileH(c, 160, bh - gy, 316, bh, l + kw, bt - my, r - kw, bt, esc);
+                }
+
+                int pT = 0, pB = 0;
+                if (spanY >= 420f * esc + 24f) {
+                    pT = 396; pB = 816;
+                } else if (spanY >= 130f * esc + 16f) {
+                    pT = 520; pB = 650;
+                }
+                if (pB > pT) {
+                    float ph = (pB - pT) * esc;
+                    float pt = t + kh + (spanY - ph) * 0.5f;
+                    float pb = pt + ph;
+                    tileV(c, 0, 160, gx, 390, l, t + kh, l + mx, pt, esc);
+                    piece(c, 0, pT, gx, pB, l, pt, l + mx, pb);
+                    tileV(c, 0, 822, gx, 998, l, pb, l + mx, bt - kh, esc);
+
+                    tileV(c, bw - gx, 160, bw, 390, r - mx, t + kh, r, pt, esc);
+                    piece(c, bw - gx, pT, bw, pB, r - mx, pt, r, pb);
+                    tileV(c, bw - gx, 822, bw, 998, r - mx, pb, r, bt - kh, esc);
+                } else {
+                    tileV(c, 0, 160, gx, 390, l, t + kh, l + mx, bt - kh, esc);
+                    tileV(c, bw - gx, 160, bw, 390, r - mx, t + kh, r, bt - kh, esc);
+                }
+            } else {
+                tileH(c, 280, 0, 640, gy, l + kw, t, r - kw, t + my, esc);
+                tileH(c, 280, bh - gy, 640, bh, l + kw, bt - my, r - kw, bt, esc);
+                tileV(c, 0, 116, gx, 326, l, t + kh, l + mx, bt - kh, esc);
+                tileV(c, bw - gx, 116, bw, 326, r - mx, t + kh, r, bt - kh, esc);
+            }
+
             piece(c, 0, 0, sx, sy, l, t, l + kw, t + kh);
             piece(c, bw - sx, 0, bw, sy, r - kw, t, r, t + kh);
             piece(c, 0, bh - sy, sx, bh, l, bt - kh, l + kw, bt);
@@ -625,14 +867,51 @@ public class PatcherActivity extends Activity {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
-    private static final class CapDrawable extends Drawable {
+    /** Filas y barras biseladas con extremos a escala proporcional y halo lunar/dorado al enfocar. */
+    private final class SolsticeCapDrawable extends Drawable {
         private final Bitmap bmp;
         private final int cap;
+        private final float chamferXRatio, chamferYRatio, inset;
+        private final boolean allowHalo;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Paint haloOuter = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint haloMid = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint haloCore = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Rect src = new Rect();
         private final RectF dst = new RectF();
+        private final Path path = new Path();
+        private boolean focused;
 
-        CapDrawable(Bitmap bmp, int cap) { this.bmp = bmp; this.cap = cap; }
+        SolsticeCapDrawable(Bitmap bmp, int cap, float chamferXRatio, float chamferYRatio, boolean allowHalo) {
+            this.bmp = bmp;
+            this.cap = cap;
+            this.chamferXRatio = chamferXRatio;
+            this.chamferYRatio = chamferYRatio;
+            this.allowHalo = allowHalo;
+            this.inset = Math.max(1f, dp(1.5f));
+
+            haloOuter.setStyle(Paint.Style.STROKE);
+            haloOuter.setStrokeJoin(Paint.Join.ROUND);
+            haloOuter.setStrokeWidth(dp(5.0f));
+            haloOuter.setColor(Color.argb(95, 110, 212, 255));
+
+            haloMid.setStyle(Paint.Style.STROKE);
+            haloMid.setStrokeJoin(Paint.Join.ROUND);
+            haloMid.setStrokeWidth(dp(2.8f));
+            haloMid.setColor(Color.argb(185, 246, 214, 126));
+
+            haloCore.setStyle(Paint.Style.STROKE);
+            haloCore.setStrokeJoin(Paint.Join.ROUND);
+            haloCore.setStrokeWidth(dp(1.4f));
+            haloCore.setColor(Color.rgb(255, 244, 198));
+        }
+
+        void setFocused(boolean v) {
+            if (focused != v) {
+                focused = v;
+                invalidateSelf();
+            }
+        }
 
         private void slice(Canvas c, int l, int r, float dl, float dr) {
             Rect b = getBounds();
@@ -645,10 +924,34 @@ public class PatcherActivity extends Activity {
             Rect b = getBounds();
             if (bmp == null || bmp.isRecycled() || b.isEmpty()) return;
             int bw = bmp.getWidth();
-            float w = Math.min(cap * (b.height() / (float) bmp.getHeight()), b.width() / 2f);
-            slice(c, cap, bw - cap, b.left + w, b.right - w);
+            float w = Math.min(cap * (b.height() / (float) bmp.getHeight()), b.width() * 0.34f);
+            if (b.left + w < b.right - w) {
+                slice(c, cap, bw - cap, b.left + w, b.right - w);
+            }
             slice(c, 0, cap, b.left, b.left + w);
             slice(c, bw - cap, bw, b.right - w, b.right);
+
+            if (allowHalo && focused) {
+                float l = b.left + inset, t = b.top + inset, r = b.right - inset, bt = b.bottom - inset;
+                if (r > l && bt > t) {
+                    float h = bt - t;
+                    float cx = Math.min(chamferXRatio * h, (r - l) * 0.45f);
+                    float cy = Math.min(chamferYRatio * h, h * 0.45f);
+                    path.reset();
+                    path.moveTo(l + cx, t);
+                    path.lineTo(r - cx, t);
+                    path.lineTo(r, t + cy);
+                    path.lineTo(r, bt - cy);
+                    path.lineTo(r - cx, bt);
+                    path.lineTo(l + cx, bt);
+                    path.lineTo(l, bt - cy);
+                    path.lineTo(l, t + cy);
+                    path.close();
+                    c.drawPath(path, haloOuter);
+                    c.drawPath(path, haloMid);
+                    c.drawPath(path, haloCore);
+                }
+            }
         }
 
         @Override public void setAlpha(int a) { p.setAlpha(a); invalidateSelf(); }

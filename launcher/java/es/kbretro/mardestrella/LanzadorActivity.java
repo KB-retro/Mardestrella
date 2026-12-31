@@ -175,6 +175,7 @@ public class LanzadorActivity extends Activity {
         raiz.addView(grad, new FrameLayout.LayoutParams(-1, sombraAlto, Gravity.BOTTOM));
 
         // Barra inferior de iconos (mismo patrón que País Coronario)
+        boolean es11 = Estilo.esPantallaUnoAUno(this);
         boolean esCuad = Estilo.esPantallaCuadrada(this);
         LinearLayout bloque = new LinearLayout(this);
         bloque.setOrientation(LinearLayout.VERTICAL);
@@ -188,10 +189,10 @@ public class LanzadorActivity extends Activity {
         filaIconos.setClipChildren(false);
         filaIconos.setClipToPadding(false);
 
-        int lado = esCuad ? Estilo.dp(this, 60) : Estilo.dp(this, 66);
-        lado = Math.min(lado, Math.round(dm.widthPixels * 0.88f / ICONOS.length) - Estilo.dp(this, 18));
-        int padIc = Estilo.dp(this, 12);
-        int margen = esCuad ? Estilo.dp(this, 8) : Estilo.dp(this, 11);
+        int lado = es11 ? Estilo.dp(this, 56) : (esCuad ? Estilo.dp(this, 60) : Estilo.dp(this, 66));
+        lado = Math.min(lado, Math.round(dm.widthPixels * 0.88f / ICONOS.length) - Estilo.dp(this, es11 ? 10 : 18));
+        int padIc = Math.max(Estilo.dp(this, 7), lado / 5);
+        int margen = es11 ? Estilo.dp(this, 5) : (esCuad ? Estilo.dp(this, 8) : Estilo.dp(this, 11));
 
         for (int i = 0; i < ICONOS.length; i++) {
             final int idx = i;
@@ -408,7 +409,7 @@ public class LanzadorActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         panel.setBackground(Estilo.panel(this));
-        panel.setPadding(Estilo.dp(this, 32), Estilo.dp(this, 24), Estilo.dp(this, 32), Estilo.dp(this, 22));
+        Estilo.aplicarPaddingPanel(panel, this);
 
         txtSalirTitulo = Estilo.texto(this, Idioma.t(this, "¿Quieres salir?"), 19, Estilo.AMBAR, true);
         txtSalirTitulo.setShadowLayer(6, 0, 0, Estilo.CARMESI);

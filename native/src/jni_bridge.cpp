@@ -13,15 +13,96 @@ void Start();
 std::string Status();
 }
 
+namespace {
+
+JavaVM* g_jvm = nullptr;
+jclass g_juegoClass = nullptr;
+jmethodID g_midVibrar = nullptr;
+jmethodID g_midDetenerVibra = nullptr;
+
+void ClearExceptionIfAny(JNIEnv* env) {
+    if (env && env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+}
+
+void CacheVibrationMethods(JNIEnv* env) {
+    if (!env || g_juegoClass) return;
+    jclass local = env->FindClass("es/kbretro/mardestrella/JuegoActivity");
+    ClearExceptionIfAny(env);
+    if (!local) return;
+    g_juegoClass = reinterpret_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (!g_juegoClass) return;
+
+    g_midVibrar = env->GetStaticMethodID(g_juegoClass, "vibrar", "(FFI)V");
+    ClearExceptionIfAny(env);
+    g_midDetenerVibra = env->GetStaticMethodID(g_juegoClass, "detenerVibracion", "()V");
+    ClearExceptionIfAny(env);
+    LOGI("Cached vibration JNI methods: vibrar=%p detener=%p",
+         reinterpret_cast<void*>(g_midVibrar),
+         reinterpret_cast<void*>(g_midDetenerVibra));
+}
+
+JNIEnv* GetJniEnv(bool& attachedOut) {
+    attachedOut = false;
+    if (!g_jvm) return nullptr;
+    JNIEnv* env = nullptr;
+    jint rc = g_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (rc == JNI_OK && env) return env;
+    if (rc == JNI_EDETACHED) {
+        if (g_jvm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) {
+            attachedOut = true;
+            return env;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+namespace jni_bridge {
+
+void TriggerVibration(float intensity, float durationSec, int motorIndex) {
+    if (!g_juegoClass || !g_midVibrar) return;
+    bool attached = false;
+    JNIEnv* env = GetJniEnv(attached);
+    if (!env) return;
+    env->CallStaticVoidMethod(g_juegoClass, g_midVibrar,
+                              static_cast<jfloat>(intensity),
+                              static_cast<jfloat>(durationSec),
+                              static_cast<jint>(motorIndex));
+    ClearExceptionIfAny(env);
+    if (attached && g_jvm) {
+        g_jvm->DetachCurrentThread();
+    }
+}
+
+void StopVibration() {
+    if (!g_juegoClass || !g_midDetenerVibra) return;
+    bool attached = false;
+    JNIEnv* env = GetJniEnv(attached);
+    if (!env) return;
+    env->CallStaticVoidMethod(g_juegoClass, g_midDetenerVibra);
+    ClearExceptionIfAny(env);
+    if (attached && g_jvm) {
+        g_jvm->DetachCurrentThread();
+    }
+}
+
+} // namespace jni_bridge
+
 extern "C" {
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    g_jvm = vm;
     LOGI("libmardestrella.so loaded");
     return JNI_VERSION_1_6;
 }
 
 JNIEXPORT void JNICALL
 Java_es_kbretro_mardestrella_MardestrellaBridge_nativeInit(JNIEnv* env, jclass, jstring jConfigPath) {
+    CacheVibrationMethods(env);
     if (jConfigPath) {
         const char* utf = env->GetStringUTFChars(jConfigPath, nullptr);
         if (utf) {

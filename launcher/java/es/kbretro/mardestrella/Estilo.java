@@ -56,6 +56,13 @@ final class Estilo {
     static final String ASSETS_DIR = "mardestrella/";
     private static final Map<String, Bitmap> CACHE_BMP = new HashMap<>();
 
+    static boolean esPantallaUnoAUno(Context c) {
+        DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        int ancho = Math.max(dm.widthPixels, dm.heightPixels);
+        int alto = Math.max(1, Math.min(dm.widthPixels, dm.heightPixels));
+        return ((float) ancho / alto) < 1.15f;
+    }
+
     static boolean esPantallaCuadrada(Context c) {
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
         int ancho = Math.max(dm.widthPixels, dm.heightPixels);
@@ -68,16 +75,22 @@ final class Estilo {
         return cargarAsset(c, nombre);
     }
 
-    /** Tamaño del panel adaptado a 4:3 y 16:9. */
+    /** Tamaño del panel adaptado a 1:1, 4:3 y 16:9. */
     static int[] tamanoPanel(Context c, boolean compacto) {
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
         int w = dm.widthPixels;
         int h = dm.heightPixels;
+        if (esPantallaUnoAUno(c)) {
+            if (compacto) {
+                return new int[] { Math.round(w * 0.92f), Math.round(h * 0.90f) };
+            }
+            return new int[] { Math.round(w * 0.94f), Math.round(h * 0.92f) };
+        }
         if (esPantallaCuadrada(c)) {
             if (compacto) {
                 return new int[] {
-                        Math.min(dp(c, 500), Math.round(w * 0.88f)),
-                        Math.min(dp(c, 440), Math.round(h * 0.88f))
+                        Math.min(dp(c, 520), Math.round(w * 0.88f)),
+                        Math.min(dp(c, 450), Math.round(h * 0.88f))
                 };
             }
             return new int[] { Math.round(w * 0.92f), Math.round(h * 0.90f) };
@@ -85,13 +98,30 @@ final class Estilo {
         if (compacto) {
             return new int[] {
                     Math.min(dp(c, 580), Math.round(w * 0.76f)),
-                    Math.min(dp(c, 410), Math.round(h * 0.88f))
+                    Math.min(dp(c, 420), Math.round(h * 0.88f))
             };
         }
         return new int[] {
                 Math.min(dp(c, 740), Math.round(w * 0.84f)),
                 Math.min(dp(c, 460), Math.round(h * 0.90f))
         };
+    }
+
+    /** Padding interior seguro para que ningún texto o botón pise el marco ni las esquinas talladas. */
+    static void aplicarPaddingPanel(View panel, Context c) {
+        if (panel == null || c == null) return;
+        int padH, padV;
+        if (esPantallaUnoAUno(c)) {
+            padH = dp(c, 26);
+            padV = dp(c, 25);
+        } else if (esPantallaCuadrada(c)) {
+            padH = dp(c, 30);
+            padV = dp(c, 28);
+        } else {
+            padH = dp(c, 28);
+            padV = dp(c, 26);
+        }
+        panel.setPadding(padH, padV, padH, padV);
     }
 
     static Bitmap cargarAsset(Context c, String nombreArchivo) {
@@ -106,19 +136,27 @@ final class Estilo {
         return b;
     }
 
-    /** Panel 9-slice: esquinas talladas a escala uniforme, bordes estirados limpiamente y centro estelar. */
+    /** Panel 9-slice mejorado sin deformación:
+     *  - Mode A (marco_panel_43.png): placas rúnicas centradas a escala 1:1 y conectores de piedra en mosaico.
+     *  - Mode B (marco_panel_169.png): rieles horizontales y pilares verticales con gemas en mosaico uniforme. */
     private static final class PanelDrawable extends Drawable {
         private final Bitmap bmp;
+        private final boolean mode43;
         private final int sx, sy; // tamaño de esquina en el PNG
         private final int gx, gy; // grosor del marco en el PNG
-        private final int d;      // tamaño de esquina en pantalla
+        private final float borderPx; // grosor objetivo del borde en pantalla
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Rect src = new Rect();
         private final RectF dst = new RectF();
 
-        PanelDrawable(Bitmap bmp, int sx, int sy, int gx, int gy, int d) {
-            this.bmp = bmp; this.sx = sx; this.sy = sy;
-            this.gx = gx; this.gy = gy; this.d = d;
+        PanelDrawable(Bitmap bmp, boolean mode43, int sx, int sy, int gx, int gy, float borderPx) {
+            this.bmp = bmp;
+            this.mode43 = mode43;
+            this.sx = sx;
+            this.sy = sy;
+            this.gx = gx;
+            this.gy = gy;
+            this.borderPx = borderPx;
         }
 
         private void trozo(Canvas c, int l, int t, int r, int b, float dl, float dt, float dr, float db) {
@@ -128,12 +166,37 @@ final class Estilo {
             c.drawBitmap(bmp, src, dst, paint);
         }
 
+        private void tileH(Canvas c, int srcL, int srcT, int srcR, int srcB, float dl, float dt, float dr, float db, float esc) {
+            float span = dr - dl;
+            int sw = srcR - srcL;
+            if (span <= 0.5f || sw <= 0) return;
+            int n = Math.max(1, Math.round(span / (sw * esc)));
+            for (int i = 0; i < n; i++) {
+                float x0 = dl + span * i / n;
+                float x1 = dl + span * (i + 1) / n;
+                trozo(c, srcL, srcT, srcR, srcB, x0, dt, x1, db);
+            }
+        }
+
+        private void tileV(Canvas c, int srcL, int srcT, int srcR, int srcB, float dl, float dt, float dr, float db, float esc) {
+            float span = db - dt;
+            int sh = srcB - srcT;
+            if (span <= 0.5f || sh <= 0) return;
+            int n = Math.max(1, Math.round(span / (sh * esc)));
+            for (int i = 0; i < n; i++) {
+                float y0 = dt + span * i / n;
+                float y1 = dt + span * (i + 1) / n;
+                trozo(c, srcL, srcT, srcR, srcB, dl, y0, dr, y1);
+            }
+        }
+
         @Override public void draw(Canvas c) {
             Rect b = getBounds();
             if (bmp == null || bmp.isRecycled() || b.isEmpty()) return;
             int bw = bmp.getWidth(), bh = bmp.getHeight();
             float maxEsc = Math.min(b.width() / (float) (2 * sx), b.height() / (float) (2 * sy));
-            float esc = Math.min(d / (float) Math.max(sx, sy), maxEsc);
+            float refG = mode43 ? 98f : 53f;
+            float esc = Math.min(borderPx / refG, maxEsc);
             float kw = sx * esc;
             float kh = sy * esc;
             float mx = gx * esc;
@@ -143,11 +206,62 @@ final class Estilo {
             // Centro estelar
             trozo(c, gx, gy, bw - gx, bh - gy, l + mx, t + my, r - mx, bt - my);
 
-            // Bordes (estirados limpiamente entre las esquinas)
-            trozo(c, sx, 0, bw - sx, gy, l + kw, t, r - kw, t + my);
-            trozo(c, sx, bh - gy, bw - sx, bh, l + kw, bt - my, r - kw, bt);
-            trozo(c, 0, sy, gx, bh - sy, l, t + kh, l + mx, bt - kh);
-            trozo(c, bw - gx, sy, bw, bh - sy, r - mx, t + kh, r, bt - kh);
+            float spanX = (r - kw) - (l + kw);
+            float spanY = (bt - kh) - (t + kh);
+
+            if (mode43) {
+                // Top & bottom edges: 5-segment centered plaque + tiled plain stone connectors
+                int pL = 0, pR = 0;
+                if (spanX >= 476f * esc + 24f) {
+                    pL = 320; pR = 796;
+                } else if (spanX >= 132f * esc + 16f) {
+                    pL = 492; pR = 624;
+                }
+                if (pR > pL) {
+                    float pw = (pR - pL) * esc;
+                    float pl = l + kw + (spanX - pw) * 0.5f;
+                    float pr = pl + pw;
+                    tileH(c, 160, 0, 316, gy, l + kw, t, pl, t + my, esc);
+                    trozo(c, pL, 0, pR, gy, pl, t, pr, t + my);
+                    tileH(c, 800, 0, 956, gy, pr, t, r - kw, t + my, esc);
+
+                    tileH(c, 160, bh - gy, 316, bh, l + kw, bt - my, pl, bt, esc);
+                    trozo(c, pL, bh - gy, pR, bh, pl, bt - my, pr, bt);
+                    tileH(c, 800, bh - gy, 956, bh, pr, bt - my, r - kw, bt, esc);
+                } else {
+                    tileH(c, 160, 0, 316, gy, l + kw, t, r - kw, t + my, esc);
+                    tileH(c, 160, bh - gy, 316, bh, l + kw, bt - my, r - kw, bt, esc);
+                }
+
+                // Left & right edges: 5-segment centered plaque + tiled plain stone connectors
+                int pT = 0, pB = 0;
+                if (spanY >= 420f * esc + 24f) {
+                    pT = 396; pB = 816;
+                } else if (spanY >= 130f * esc + 16f) {
+                    pT = 520; pB = 650;
+                }
+                if (pB > pT) {
+                    float ph = (pB - pT) * esc;
+                    float pt = t + kh + (spanY - ph) * 0.5f;
+                    float pb = pt + ph;
+                    tileV(c, 0, 160, gx, 390, l, t + kh, l + mx, pt, esc);
+                    trozo(c, 0, pT, gx, pB, l, pt, l + mx, pb);
+                    tileV(c, 0, 822, gx, 998, l, pb, l + mx, bt - kh, esc);
+
+                    tileV(c, bw - gx, 160, bw, 390, r - mx, t + kh, r, pt, esc);
+                    trozo(c, bw - gx, pT, bw, pB, r - mx, pt, r, pb);
+                    tileV(c, bw - gx, 822, bw, 998, r - mx, pb, r, bt - kh, esc);
+                } else {
+                    tileV(c, 0, 160, gx, 390, l, t + kh, l + mx, bt - kh, esc);
+                    tileV(c, bw - gx, 160, bw, 390, r - mx, t + kh, r, bt - kh, esc);
+                }
+            } else {
+                // Mode B (marco_panel_169.png): tiled horizontal stone rail & vertical cyan-gem pillars
+                tileH(c, 280, 0, 640, gy, l + kw, t, r - kw, t + my, esc);
+                tileH(c, 280, bh - gy, 640, bh, l + kw, bt - my, r - kw, bt, esc);
+                tileV(c, 0, 116, gx, 326, l, t + kh, l + mx, bt - kh, esc);
+                tileV(c, bw - gx, 116, bw, 326, r - mx, t + kh, r, bt - kh, esc);
+            }
 
             // 4 esquinas talladas a escala uniforme
             trozo(c, 0, 0, sx, sy, l, t, l + kw, t + kh);
@@ -215,8 +329,10 @@ final class Estilo {
             Rect b = getBounds();
             if (bmp == null || bmp.isRecycled() || b.isEmpty()) return;
             int bw = bmp.getWidth();
-            float w = Math.min(cap * (b.height() / (float) bmp.getHeight()), b.width() / 2f);
-            trozo(c, cap, bw - cap, b.left + w, b.right - w);
+            float w = Math.min(cap * (b.height() / (float) bmp.getHeight()), b.width() * 0.34f);
+            if (b.left + w < b.right - w) {
+                trozo(c, cap, bw - cap, b.left + w, b.right - w);
+            }
             trozo(c, 0, cap, b.left, b.left + w);
             trozo(c, bw - cap, bw, b.right - w, b.right);
 
@@ -327,14 +443,15 @@ final class Estilo {
     }
 
     static Drawable panel(Context c) {
+        boolean es11 = esPantallaUnoAUno(c);
         boolean cuad = esPantallaCuadrada(c);
         String suf = cuad ? "_43" : "_169";
         Bitmap b = cargarAsset(c, "marco_panel" + suf + ".png");
         if (b == null) b = cargarAsset(c, "marco_panel.png");
         if (b == null) return redondeado(PANEL, dp(c, 10), AMBAR, dp(c, 2));
         return cuad
-                ? new PanelDrawable(b, 156, 156, 94, 94, dp(c, 48))
-                : new PanelDrawable(b, 168, 128, 62, 54, dp(c, 50));
+                ? new PanelDrawable(b, true, 156, 156, 96, 99, dp(c, es11 ? 18 : 21))
+                : new PanelDrawable(b, false, 154, 104, 54, 52, dp(c, 19));
     }
 
     static Drawable fila(Context c) {
@@ -344,26 +461,23 @@ final class Estilo {
         if (b == null) b = cargarAsset(c, "marco_fila.png");
         if (b == null) return redondeado(CONTROL, dp(c, 8), AMBAR, dp(c, 1));
         return cuad
-                ? new ExtremosDrawable(c, b, 64, 0.14f, 0.14f)
-                : new ExtremosDrawable(c, b, 42, 0.16f, 0.16f);
+                ? new ExtremosDrawable(c, b, 54, 0.14f, 0.14f)
+                : new ExtremosDrawable(c, b, 48, 0.14f, 0.14f);
     }
 
     static Drawable barra(Context c) {
-        boolean cuad = esPantallaCuadrada(c);
-        String suf = cuad ? "_43" : "_169";
-        Bitmap b = cargarAsset(c, "marco_barra" + suf + ".png");
+        // Usar siempre la barra oscura 4:3 con gemas cian para máximo contraste en todos los formatos.
+        Bitmap b = cargarAsset(c, "marco_barra_43.png");
         if (b == null) b = cargarAsset(c, "marco_barra.png");
         if (b == null) return redondeado(Color.argb(216, 12, 18, 36), dp(c, 8), AMBAR, dp(c, 1));
-        return cuad
-                ? new ExtremosDrawable(c, b, 76, 0.10f, 0.10f)
-                : new ExtremosDrawable(c, b, 160, 0.10f, 0.10f);
+        return new ExtremosDrawable(c, b, 78, 0.10f, 0.10f);
     }
 
     static Drawable pestana(Context c, boolean activa) {
         String fn = activa ? "marco_pestana_activa.png" : "marco_pestana.png";
         Bitmap b = cargarAsset(c, fn);
         if (b == null) return redondeado(activa ? CONTROL : Color.argb(180, 12, 18, 36), dp(c, 8), activa ? CIAN : AMBAR, dp(c, 1));
-        return new ExtremosDrawable(c, b, activa ? 90 : 78, 0.24f, 0.28f);
+        return new ExtremosDrawable(c, b, activa ? 74 : 66, 0.24f, 0.28f);
     }
 
     static GradientDrawable redondeado(int fill, int radius, int strokeColor, int strokeWidth) {
@@ -391,11 +505,16 @@ final class Estilo {
         Button b = new Button(c);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextColor(acento ? Color.rgb(18, 24, 42) : TEXTO);
+        b.setTextColor(acento ? AMBAR : TEXTO);
+        b.setShadowLayer(4, 0, 1, Color.argb(200, 0, 0, 0));
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        b.setPadding(dp(c, 18), dp(c, 10), dp(c, 18), dp(c, 10));
-        b.setBackground(acento ? redondeado(AMBAR, dp(c, 8), Color.rgb(255, 240, 186), dp(c, 2)) : fila(c));
+        b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
+        b.setMinHeight(dp(c, 42));
+        b.setMinimumHeight(dp(c, 42));
+        b.setPadding(dp(c, 22), dp(c, 10), dp(c, 22), dp(c, 10));
+        b.setBackground(fila(c));
         b.setFocusable(true);
         b.setFocusableInTouchMode(false);
         return b;
@@ -404,6 +523,7 @@ final class Estilo {
     static TextView botonVolver(Context c, Runnable accion) {
         TextView b = texto(c, "↩", 17, AMBAR, true);
         b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
         b.setBackground(pestana(c, false));
         b.setFocusable(true);
         b.setOnClickListener(v -> accion.run());

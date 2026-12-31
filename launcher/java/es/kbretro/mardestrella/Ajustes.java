@@ -12,10 +12,10 @@ import java.nio.charset.StandardCharsets;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.6";
+    static final String VERSION = "1.0.7";
 
     // Claves
-    private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
+    private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
     private static final String K_FOV_IDX       = "fov_idx";            // 0..5 -> 75..125% (default 3 = 100%)
     private static final String K_HIDE_BARS     = "hide_cutscene_bars";
     private static final String K_IGNORE_SAFE   = "ignore_safe_area";
@@ -182,7 +182,7 @@ final class Ajustes {
             SharedPreferences.Editor ed = prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false);
-            if (!"1.0.5".equals(prev)) {
+            if (!"1.0.5".equals(prev) && !"1.0.6".equals(prev)) {
                 ed.putInt(K_FOV_IDX, 3)
                         .putBoolean(K_STRETCH, true)
                         .putInt(K_UPSCALER, 0)
@@ -234,8 +234,8 @@ final class Ajustes {
         sincronizarIni(c);
     }
 
-    static int aspectMode(Context c) { return Math.max(0, Math.min(4, prefs(c).getInt(K_ASPECT, 0))); }
-    static void setAspectMode(Context c, int v) { putInt(c, K_ASPECT, Math.max(0, Math.min(4, v))); }
+    static int aspectMode(Context c) { return Math.max(0, Math.min(5, prefs(c).getInt(K_ASPECT, 0))); }
+    static void setAspectMode(Context c, int v) { putInt(c, K_ASPECT, Math.max(0, Math.min(5, v))); }
 
     static int fovIndex(Context c) { return Math.max(0, Math.min(FOV_X100_VALS.length - 1, prefs(c).getInt(K_FOV_IDX, 3))); }
     static int fovX100(Context c) { return FOV_X100_VALS[fovIndex(c)]; }
@@ -388,6 +388,7 @@ final class Ajustes {
             case 2: return 16f / 9f;
             case 3: return 16f / 10f;
             case 4: return 3f / 2f;
+            case 5: return 1f;
             default: return (screenH > 0) ? ((float) screenW / screenH) : (16f / 9f);
         }
     }
@@ -398,6 +399,9 @@ final class Ajustes {
         int sw = Math.max(dm.widthPixels, dm.heightPixels);
         int sh = Math.min(dm.widthPixels, dm.heightPixels);
         float aspect = targetAspect(c, sw, sh);
+        if (Math.abs(aspect - 1f) < 0.01f) {
+            return 640;
+        }
         if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
             return 480;
         }
@@ -411,7 +415,10 @@ final class Ajustes {
     static String resumenResolucion(Context c, int screenW, int screenH) {
         float aspect = targetAspect(c, screenW, screenH);
         int uw, uh;
-        if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
+        if (Math.abs(aspect - 1f) < 0.01f) {
+            uw = 640;
+            uh = 640;
+        } else if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
             uw = 640;
             uh = 480;
         } else if (aspect >= (640f / 360f)) {
