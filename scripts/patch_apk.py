@@ -129,6 +129,7 @@ MOD_ASSET_PREFIXES = (
     "assets/apkmody",
     "assets/modyolo",
     "assets/androeed",
+    "assets/pdalife.",
 )
 MOD_LIB_PREFIXES = (
     "lib/arm64-v8a/liblgl",
@@ -141,6 +142,7 @@ MOD_LIB_PREFIXES = (
     "lib/arm64-v8a/libhappymod",
     "lib/arm64-v8a/libmoddroid",
     "lib/arm64-v8a/libapkmody",
+    "lib/arm64-v8a/libpdalife",
 )
 MARDESTRELLA_MARKER = b"Les/kbretro/mardestrella/LanzadorActivity;"
 

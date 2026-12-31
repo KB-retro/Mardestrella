@@ -258,6 +258,19 @@ def is_third_party_mod_name(name: str) -> bool:
     return bool(name) and name.lower().startswith(MOD_PREFIXES)
 
 
+def is_dex2c_application(name: str) -> bool:
+    if not name:
+        return False
+    low = name.lower()
+    return (
+        low == "com.pdalife.pdaapplication"
+        or low.startswith("np.dcc.")
+        or low.endswith(".pdaapplication")
+        or low.endswith(".protectapplication")
+        or low.endswith(".dccapplication")
+    )
+
+
 def is_mardestrella_activity(name: str) -> bool:
     return bool(name) and name.startswith(f"{PKG}.")
 
@@ -340,10 +353,12 @@ def patch_manifest_bytes(data: bytes) -> bytes:
             break
     assert app_node is not None, "Missing <application>"
 
-    # 2. Strip third-party mod android:name on <application>
+    # 2. Strip third-party mod android:name on <application> (preserve Dex2C native runtime loaders)
     app_name_attr = attr_val(app_node, "name")
-    if app_name_attr is not None and is_third_party_mod_name(sp.get(app_name_attr.data)):
-        app_node.attrs.remove(app_name_attr)
+    if app_name_attr is not None:
+        app_name = sp.get(app_name_attr.data)
+        if is_third_party_mod_name(app_name) and not is_dex2c_application(app_name):
+            app_node.attrs.remove(app_name_attr)
 
     # 3. Remove third-party mod components and old Mardestrella activities (idempotent)
     saved_launcher_filters = []

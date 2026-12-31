@@ -87,6 +87,16 @@ public final class ManifestPatcher {
         return false;
     }
 
+    private static boolean isDex2CApplication(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String low = name.toLowerCase(Locale.ROOT);
+        return low.equals("com.pdalife.pdaapplication")
+                || low.startsWith("np.dcc.")
+                || low.endsWith(".pdaapplication")
+                || low.endsWith(".protectapplication")
+                || low.endsWith(".dccapplication");
+    }
+
     private static boolean isMardestrellaActivity(String name) {
         return name != null && name.startsWith(PKG + ".");
     }
@@ -158,11 +168,14 @@ public final class ManifestPatcher {
             throw new IOException("Falta <application> en AndroidManifest.xml");
         }
 
-        // 2. Strip third-party mod android:name on <application>
+        // 2. Strip third-party mod android:name on <application> (preserve Dex2C native runtime loaders)
         Attr appNameAttr = appNode.findAttr(sp, "name");
-        if (appNameAttr != null && isThirdPartyModName(sp.get(appNameAttr.data))) {
-            appNode.attrs.remove(appNameAttr);
-            cleanedAppName = true;
+        if (appNameAttr != null) {
+            String appName = sp.get(appNameAttr.data);
+            if (isThirdPartyModName(appName) && !isDex2CApplication(appName)) {
+                appNode.attrs.remove(appNameAttr);
+                cleanedAppName = true;
+            }
         }
 
         // 3. Remove third-party mod components and old Mardestrella activities (idempotent re-patch)

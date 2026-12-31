@@ -49,6 +49,7 @@ public final class ApkZipPatcher {
         "assets/apkmody",
         "assets/modyolo",
         "assets/androeed",
+        "assets/pdalife.",
     };
 
     private static final String[] MOD_LIB_PREFIXES = {
@@ -62,6 +63,7 @@ public final class ApkZipPatcher {
         "lib/arm64-v8a/libhappymod",
         "lib/arm64-v8a/libmoddroid",
         "lib/arm64-v8a/libapkmody",
+        "lib/arm64-v8a/libpdalife",
     };
 
     private static final String WEM_BASE = "assets/Audio/GeneratedSoundBanks/Android/Media/";
