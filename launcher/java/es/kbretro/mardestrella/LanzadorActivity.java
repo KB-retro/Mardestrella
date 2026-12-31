@@ -48,6 +48,8 @@ public class LanzadorActivity extends Activity {
     private final ImageButton[] botones = new ImageButton[ICONOS.length];
     private final Estilo.MarcoIconoLanzadorDrawable[] marcos = new Estilo.MarcoIconoLanzadorDrawable[ICONOS.length];
     private int ultimo = 0;
+    private int salirIndice = 0;
+    private Object backCallbackToken = null;
     private boolean introActiva;
     private boolean introSaltable;
     private boolean actividadVisible;
@@ -146,7 +148,9 @@ public class LanzadorActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Ajustes.migrarVersion(this);
         Ajustes.sincronizarIni(this);
+        backCallbackToken = Estilo.registrarBack(this, this::manejarBack);
 
         raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Estilo.FONDO);
@@ -225,7 +229,7 @@ public class LanzadorActivity extends Activity {
         lpe.topMargin = Estilo.dp(this, 2);
         bloque.addView(estado, lpe);
 
-        ayuda = Estilo.texto(this, Idioma.t(this, "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir"), 11.5f, Estilo.TENUE, false);
+        ayuda = Estilo.texto(this, Ajustes.ayudaLanzador(this), 11.5f, Estilo.TENUE, false);
         ayuda.setShadowLayer(5, 0, 1, Color.argb(220, 0, 0, 0));
         ayuda.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams lpa = new LinearLayout.LayoutParams(-2, -2);
@@ -289,8 +293,22 @@ public class LanzadorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        Estilo.desregistrarBack(this, backCallbackToken);
+        backCallbackToken = null;
         cerrarIntro(true);
         super.onDestroy();
+    }
+
+    private void manejarBack() {
+        if (introActiva) {
+            if (introSaltable) cerrarIntro(false);
+            return;
+        }
+        if (overlaySalir != null && overlaySalir.getVisibility() == View.VISIBLE) {
+            cerrarDialogoSalir();
+        } else {
+            mostrarDialogoSalir();
+        }
     }
 
     private void actualizarBotonError() {
@@ -336,13 +354,13 @@ public class LanzadorActivity extends Activity {
             if (botones[i] != null) botones[i].setContentDescription(Idioma.t(this, NOMBRES[i]));
         }
         if (estado != null) estado.setText(Idioma.t(this, NOMBRES[ultimo]));
-        if (ayuda != null) ayuda.setText(Idioma.t(this, "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir"));
+        if (ayuda != null) ayuda.setText(Ajustes.ayudaLanzador(this));
         if (btnUltimoError != null) btnUltimoError.setText(Idioma.t(this, "⚠ Ver diagnóstico"));
         if (txtSalirTitulo != null) txtSalirTitulo.setText(Idioma.t(this, "¿Quieres salir?"));
         if (txtSalirMsg != null) txtSalirMsg.setText(Idioma.t(this, "Se cerrará el lanzador de Mardestrella."));
         if (btnSalirNo != null) btnSalirNo.setText(Idioma.t(this, "No"));
         if (btnSalirSi != null) btnSalirSi.setText(Idioma.t(this, "Sí"));
-        if (txtSalirAyuda != null) txtSalirAyuda.setText(Idioma.t(this, "◀ ▶ elegir  ·  Ⓐ confirmar  ·  Ⓑ cancelar"));
+        if (txtSalirAyuda != null) txtSalirAyuda.setText(Ajustes.ayudaSalir(this));
     }
 
     private void actualizarSeleccion() {
@@ -437,13 +455,21 @@ public class LanzadorActivity extends Activity {
         raiz.addView(overlaySalir, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    private void enfocarSalir() {
+        if (btnSalirNo == null || btnSalirSi == null) return;
+        Estilo.marcarEnfocado(btnSalirNo, salirIndice == 0);
+        Estilo.marcarEnfocado(btnSalirSi, salirIndice == 1);
+        (salirIndice == 0 ? btnSalirNo : btnSalirSi).requestFocus();
+    }
+
     private void mostrarDialogoSalir() {
         if (overlaySalir == null || overlaySalir.getVisibility() == View.VISIBLE) return;
+        salirIndice = 0;
         overlaySalir.setAlpha(0f);
         overlaySalir.setVisibility(View.VISIBLE);
         overlaySalir.bringToFront();
         overlaySalir.animate().alpha(1f).setDuration(140).start();
-        if (btnSalirNo != null) btnSalirNo.requestFocus();
+        enfocarSalir();
     }
 
     private void cerrarDialogoSalir() {
@@ -514,67 +540,93 @@ public class LanzadorActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            int kc = event.getKeyCode();
-            if (introActiva) {
-                if (introSaltable || kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_BUTTON_START || kc == KeyEvent.KEYCODE_ENTER) {
-                    cerrarIntro(false);
+        if (event == null) return super.dispatchKeyEvent(null);
+        int kc = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean primer = event.getRepeatCount() == 0;
+
+        if (introActiva) {
+            if (down && (introSaltable || Ajustes.esBotonConfirmar(this, kc) || kc == KeyEvent.KEYCODE_BUTTON_START)) {
+                cerrarIntro(false);
+            }
+            return true;
+        }
+        if (overlaySalir != null && overlaySalir.getVisibility() == View.VISIBLE) {
+            if (kc == KeyEvent.KEYCODE_BACK || Ajustes.esBotonCancelar(this, kc)) {
+                if (down && primer) cerrarDialogoSalir();
+                return true;
+            }
+            if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || kc == KeyEvent.KEYCODE_A || kc == KeyEvent.KEYCODE_D) {
+                if (down) {
+                    salirIndice = (salirIndice == 0) ? 1 : 0;
+                    enfocarSalir();
                 }
                 return true;
             }
-            if (overlaySalir != null && overlaySalir.getVisibility() == View.VISIBLE) {
-                if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_B) {
-                    cerrarDialogoSalir();
-                    return true;
+            if (Ajustes.esBotonConfirmar(this, kc)) {
+                if (down && primer) {
+                    if (salirIndice == 1) btnSalirSi.performClick();
+                    else cerrarDialogoSalir();
                 }
-                if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    if (btnSalirNo.hasFocus()) btnSalirSi.requestFocus();
-                    else btnSalirNo.requestFocus();
-                    return true;
-                }
-                return super.dispatchKeyEvent(event);
-            }
-            if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_B) {
-                mostrarDialogoSalir();
                 return true;
             }
-            if (kc == KeyEvent.KEYCODE_DPAD_LEFT) {
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_BACK || Ajustes.esBotonCancelar(this, kc)) {
+            if (down && primer) mostrarDialogoSalir();
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_A) {
+            if (down) {
                 ultimo = (ultimo + ICONOS.length - 1) % ICONOS.length;
                 botones[ultimo].requestFocus();
                 actualizarSeleccion();
-                return true;
             }
-            if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_DPAD_RIGHT || kc == KeyEvent.KEYCODE_D) {
+            if (down) {
                 ultimo = (ultimo + 1) % ICONOS.length;
                 botones[ultimo].requestFocus();
                 actualizarSeleccion();
-                return true;
             }
-            if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_BUTTON_START || kc == KeyEvent.KEYCODE_ENTER) {
-                pulsar(ultimo);
-                return true;
-            }
+            return true;
+        }
+        if (Ajustes.esBotonConfirmar(this, kc) || kc == KeyEvent.KEYCODE_BUTTON_START) {
+            if (down && primer) pulsar(ultimo);
+            return true;
         }
         return super.dispatchKeyEvent(event);
     }
 
     private long ultimoStickMs;
-    @Override public boolean onGenericMotionEvent(MotionEvent event) {
-        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-                && event.getAction() == MotionEvent.ACTION_MOVE && !introActiva
-                && (overlaySalir == null || overlaySalir.getVisibility() != View.VISIBLE)) {
-            float hx = event.getAxisValue(MotionEvent.AXIS_HAT_X);
-            float lx = event.getAxisValue(MotionEvent.AXIS_X);
-            float x = Math.abs(hx) > 0.5f ? hx : lx;
-            long now = android.os.SystemClock.uptimeMillis();
-            if (Math.abs(x) > 0.6f && now - ultimoStickMs > 200L) {
-                ultimoStickMs = now;
-                ultimo = (ultimo + (x > 0 ? 1 : ICONOS.length - 1)) % ICONOS.length;
-                botones[ultimo].requestFocus();
-                actualizarSeleccion();
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null && !introActiva) {
+            int src = event.getSource();
+            boolean esMando = (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    || (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+            if (esMando) {
+                float hx = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+                float lx = event.getAxisValue(MotionEvent.AXIS_X);
+                float x = Math.abs(hx) > Math.abs(lx) ? hx : lx;
+                long now = android.os.SystemClock.uptimeMillis();
+                if (Math.abs(x) > 0.55f && now - ultimoStickMs >= 200L) {
+                    ultimoStickMs = now;
+                    if (overlaySalir != null && overlaySalir.getVisibility() == View.VISIBLE) {
+                        salirIndice = (salirIndice == 0) ? 1 : 0;
+                        enfocarSalir();
+                    } else {
+                        ultimo = (ultimo + (x > 0 ? 1 : ICONOS.length - 1)) % ICONOS.length;
+                        botones[ultimo].requestFocus();
+                        actualizarSeleccion();
+                    }
+                } else if (Math.abs(x) < 0.25f) {
+                    ultimoStickMs = 0L;
+                }
                 return true;
             }
         }
-        return super.onGenericMotionEvent(event);
+        return super.dispatchGenericMotionEvent(event);
     }
 }

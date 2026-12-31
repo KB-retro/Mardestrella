@@ -36,8 +36,8 @@ javac --release 11 -classpath "$ANDROID_JAR" -d "$REPO_ROOT/build/classes" \
   "$REPO_ROOT"/build/classes/es/kbretro/mardestrella/*.class
 mv "$REPO_ROOT/build/classes.dex" "$REPO_ROOT/build/classes5.dex"
 
-# 3. Build standalone Mardestrella-Patcher-v1.0.3.apk
-echo "==> [3/3] Building Mardestrella-Patcher-v1.0.3.apk..."
+# 3. Build standalone Mardestrella-Patcher-v1.0.4.apk
+echo "==> [3/3] Building Mardestrella-Patcher-v1.0.4.apk..."
 PWORK="$REPO_ROOT/build/patcher"
 rm -rf "$PWORK"
 mkdir -p "$PWORK/res_flat" "$PWORK/classes" "$PWORK/apksig_classes" "$PWORK/apk_root/assets/payload/mardestrella"
@@ -97,8 +97,8 @@ PY
   --ks-pass pass:mardestrella \
   --ks-key-alias mardestrella \
   --key-pass pass:mardestrella \
-  --out "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.3.apk" \
+  --out "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.4.apk" \
   "$PWORK/aligned.apk"
 
 echo "==> Build complete:"
-ls -lh "$REPO_ROOT/build/libmardestrella.so" "$REPO_ROOT/build/classes5.dex" "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.3.apk"
+ls -lh "$REPO_ROOT/build/libmardestrella.so" "$REPO_ROOT/build/classes5.dex" "$REPO_ROOT/build/Mardestrella-Patcher-v1.0.4.apk"

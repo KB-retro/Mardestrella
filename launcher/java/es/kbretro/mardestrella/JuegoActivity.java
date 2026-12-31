@@ -38,10 +38,25 @@ import java.io.FileOutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Activity de juego: aloja UnityPlayer directamente, carga libmardestrella.so, filtros visuales y Menú Rápido. */
 public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEvents {
     private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles" };
+
+    private static final class MenuItem {
+        final View view;
+        final Runnable onActivate;
+        final Runnable onPrev;
+        final Runnable onNext;
+        MenuItem(View view, Runnable onActivate, Runnable onPrev, Runnable onNext) {
+            this.view = view;
+            this.onActivate = onActivate;
+            this.onPrev = onPrev;
+            this.onNext = onNext;
+        }
+    }
 
     protected UnityPlayer mUnityPlayer;
 
@@ -52,13 +67,20 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private View btnVolverMenu;
     private TextView btnAjustesFlotante, txtFps, avisoMenu, ayudaMenu;
 
+    private final List<MenuItem> itemsMenu = new ArrayList<>();
     private int seccionMenu = 0;
     private int filaIndice = 0;
     private boolean menuAbierto = false;
     private boolean bridgeIniciado = false;
+    private Object backCallbackToken = null;
     private Thread.UncaughtExceptionHandler handlerPropio = null;
+    private long ultimoToggleMenuMs = 0L;
     private long ultimoAccionMs = 0L;
+    private long ultimoMovKeyMs = 0L;
     private long ultimoStickMs = 0L;
+    private long ultimoStickHMs = 0L;
+    private boolean selectPulsado = false;
+    private boolean startPulsado = false;
 
     // Contador FPS (Choreographer)
     private int frames = 0;
@@ -181,6 +203,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     @Override protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        Ajustes.migrarVersion(this);
         Ajustes.anotarTrace(this, "01: JuegoActivity.onCreate enter safeMode=" + Ajustes.safeMode(this));
         instalarCrashHandlerJava();
         Ajustes.sincronizarIni(this);
@@ -198,6 +221,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             instalarCrashHandlerJava();
             setContentView(mUnityPlayer);
             mUnityPlayer.requestFocus();
+            // PRIORITY_OVERLAY para interceptar Atrás/Back por encima del callback de UnityPlayer en Android 14+
+            backCallbackToken = Estilo.registrarBack(this, this::toggleMenu);
             Ajustes.anotarTrace(this, "04: after setContentView + requestFocus");
         } catch (Throwable t) {
             mostrarPantallaError("UnityPlayer.<init>", t);
@@ -212,6 +237,11 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         } catch (Throwable t) {
             registrarError("construirOverlays", t);
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        toggleMenu();
     }
 
     @Override public void onUnityPlayerUnloaded() {
@@ -236,6 +266,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     @Override protected void onDestroy() {
         fpsLoopActivo = false;
         uiHandler.removeCallbacks(iniciarBridgeDiferido);
+        Estilo.desregistrarBack(this, backCallbackToken);
+        backCallbackToken = null;
         if (filtroOverlay != null) filtroOverlay.detener();
         try {
             if (mUnityPlayer != null) mUnityPlayer.destroy();
@@ -411,7 +443,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         alp.bottomMargin = Estilo.dp(this, 6);
         card.addView(avisoMenu, alp);
 
-        ayudaMenu = Estilo.texto(this, Idioma.t(this, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver"), 11, Estilo.TEXTO, false);
+        ayudaMenu = Estilo.texto(this, Ajustes.ayudaOpciones(this), 11, Estilo.TEXTO, false);
         ayudaMenu.setGravity(Gravity.CENTER);
         ayudaMenu.setBackground(Estilo.barra(this));
         ayudaMenu.setPadding(Estilo.dp(this, 16), Estilo.dp(this, 6), Estilo.dp(this, 16), Estilo.dp(this, 6));
@@ -447,6 +479,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     private void toggleMenu() {
+        long now = SystemClock.uptimeMillis();
+        if (now - ultimoToggleMenuMs < 260L) return;
+        ultimoToggleMenuMs = now;
         if (menuAbierto) cerrarMenu();
         else abrirMenu();
     }
@@ -455,6 +490,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         menuAbierto = true;
         seccionMenu = 0;
         filaIndice = 0;
+        if (mUnityPlayer != null) {
+            mUnityPlayer.setFocusable(false);
+            mUnityPlayer.setFocusableInTouchMode(false);
+        }
         pintarSeccionMenu();
         if (overlayMenu != null) {
             overlayMenu.setVisibility(View.VISIBLE);
@@ -468,17 +507,25 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private void cerrarMenu() {
         menuAbierto = false;
         if (overlayMenu != null) overlayMenu.setVisibility(View.GONE);
+        if (mUnityPlayer != null) {
+            mUnityPlayer.setFocusable(true);
+            mUnityPlayer.setFocusableInTouchMode(true);
+            mUnityPlayer.requestFocus();
+        }
         try {
             if (mUnityPlayer != null) mUnityPlayer.resume();
         } catch (Throwable ignored) {}
         Estilo.pantallaCompleta(this);
-        if (!Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
-        actualizarHudAuxiliar();
+        aplicarLive();
     }
 
     private void aplicarLive() {
-        if (!Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
-        actualizarHudAuxiliar();
+        try {
+            if (!Ajustes.safeMode(this)) MardestrellaBridge.apply(this);
+            actualizarHudAuxiliar();
+        } catch (Throwable t) {
+            registrarError("aplicarLive", t);
+        }
     }
 
     private void mostrarAvisoMenu(String msg) {
@@ -514,7 +561,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         if (pestanasMenu == null || filasMenu == null) return;
         scrollMenu.cancelarAnim();
         scrollMenu.scrollTo(0, 0);
-        ayudaMenu.setText(Idioma.t(this, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver"));
+        itemsMenu.clear();
+        ayudaMenu.setText(Ajustes.ayudaOpciones(this));
 
         boolean es43 = Estilo.esPantallaCuadrada(this);
         pestanasMenu.removeAllViews();
@@ -572,7 +620,21 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 });
                 filaOpcion(Idioma.t(c, "Modo seguro (sin hooks)"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.safeMode(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setSafeMode(c, v == 1); }
+                    public void poner(int v) {
+                        boolean safe = (v == 1);
+                        Ajustes.setSafeMode(c, safe);
+                        if (!safe && !bridgeIniciado) {
+                            bridgeIniciado = true;
+                            try {
+                                MardestrellaBridge.init(c);
+                            } catch (Throwable t) {
+                                registrarError("MardestrellaBridge.init(menu)", t);
+                            }
+                            mostrarAvisoMenu(Idioma.t(c, "Hooks nativos activados."));
+                        } else if (safe) {
+                            mostrarAvisoMenu(Idioma.t(c, "Modo seguro: reinicia el juego para aplicar."));
+                        }
+                    }
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerSistema(c), "Ajustes de la sección restablecidos."));
@@ -651,6 +713,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     public int leer() { return Ajustes.touchMode(c); }
                     public void poner(int v) { Ajustes.setTouchMode(c, v); aplicarLive(); }
                 });
+                filaOpcion(Idioma.t(c, "Disposición de mando"), Idioma.ta(c, Ajustes.PAD_LAYOUT_ES), new Valor() {
+                    public int leer() { return Ajustes.padLayout(c); }
+                    public void poner(int v) {
+                        Ajustes.setPadLayout(c, v);
+                        if (ayudaMenu != null) ayudaMenu.setText(Ajustes.ayudaOpciones(c));
+                    }
+                });
                 filaOpcion(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
                     public void poner(int v) {
@@ -664,7 +733,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
-                notaMenu(diagnosticarVibracion(c));
+                notaMenu(Idioma.t(c, "Xbox: botón inferior confirma · Nintendo: botón derecho confirma (A/B y X/Y intercambiados).")
+                        + "\n" + diagnosticarVibracion(c));
                 break;
         }
 
@@ -672,20 +742,16 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     private void enfocarFilaActual() {
-        int focusables = 0;
+        int count = itemsMenu.size();
+        if (count == 0) return;
+        if (filaIndice < 0) filaIndice = 0;
+        if (filaIndice >= count) filaIndice = count - 1;
         View chosen = null;
-        for (int i = 0; i < filasMenu.getChildCount(); i++) {
-            View ch = filasMenu.getChildAt(i);
-            if (!ch.isFocusable()) continue;
-            if (focusables == filaIndice) chosen = ch;
-            focusables++;
-        }
-        if (chosen == null && focusables > 0) {
-            filaIndice = 0;
-            for (int i = 0; i < filasMenu.getChildCount(); i++) {
-                View ch = filasMenu.getChildAt(i);
-                if (ch.isFocusable()) { chosen = ch; break; }
-            }
+        for (int i = 0; i < count; i++) {
+            View v = itemsMenu.get(i).view;
+            boolean sel = (i == filaIndice);
+            Estilo.marcarEnfocado(v, sel);
+            if (sel) chosen = v;
         }
         if (chosen != null) {
             chosen.requestFocus();
@@ -693,7 +759,28 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         }
     }
 
+    private void moverSeleccion(int delta) {
+        int count = itemsMenu.size();
+        if (count == 0) return;
+        filaIndice = (filaIndice + delta + count) % count;
+        enfocarFilaActual();
+    }
+
+    private void cambiarFilaActual(int delta) {
+        if (itemsMenu.isEmpty() || filaIndice < 0 || filaIndice >= itemsMenu.size()) return;
+        MenuItem it = itemsMenu.get(filaIndice);
+        if (delta > 0 && it.onNext != null) it.onNext.run();
+        else if (delta < 0 && it.onPrev != null) it.onPrev.run();
+    }
+
+    private void activarFilaActual() {
+        if (itemsMenu.isEmpty() || filaIndice < 0 || filaIndice >= itemsMenu.size()) return;
+        MenuItem it = itemsMenu.get(filaIndice);
+        if (it.onActivate != null) it.onActivate.run();
+    }
+
     private void filaOpcion(String label, String[] opciones, Valor val) {
+        final int idx = itemsMenu.size();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -709,15 +796,20 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         ref.run();
         row.addView(tvVal, new LinearLayout.LayoutParams(-2, -2));
 
-        row.setOnClickListener(v -> { val.poner((val.leer() + 1) % opciones.length); ref.run(); });
-        row.setOnKeyListener((v, kc, ev) -> {
-            if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) { val.poner((val.leer() + 1) % opciones.length); ref.run(); return true; }
-            if (kc == KeyEvent.KEYCODE_DPAD_LEFT) { val.poner((val.leer() + opciones.length - 1) % opciones.length); ref.run(); return true; }
-            if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_ENTER) { val.poner((val.leer() + 1) % opciones.length); ref.run(); return true; }
-            return false;
+        Runnable next = () -> { val.poner((val.leer() + 1) % opciones.length); ref.run(); };
+        Runnable prev = () -> { val.poner((val.leer() + opciones.length - 1) % opciones.length); ref.run(); };
+
+        row.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+            next.run();
         });
-        Estilo.foco(row, 8, () -> scrollMenu.centrarSuave(row));
+        Estilo.foco(row, 8, () -> {
+            filaIndice = idx;
+            scrollMenu.centrarSuave(row);
+        });
+        itemsMenu.add(new MenuItem(row, next, prev, next));
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Estilo.dp(this, 4);
         lp.bottomMargin = Estilo.dp(this, 4);
@@ -725,9 +817,19 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     private void botonAccion(String label, boolean acento, Runnable accion) {
+        final int idx = itemsMenu.size();
         Button b = Estilo.boton(this, label, acento);
-        b.setOnClickListener(v -> accion.run());
-        Estilo.foco(b, 8, () -> scrollMenu.centrarSuave(b));
+        b.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+            accion.run();
+        });
+        Estilo.foco(b, 8, () -> {
+            filaIndice = idx;
+            scrollMenu.centrarSuave(b);
+        });
+        itemsMenu.add(new MenuItem(b, accion, null, null));
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Estilo.dp(this, 5);
         lp.bottomMargin = Estilo.dp(this, 5);
@@ -742,17 +844,48 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         return t;
     }
 
+    private int remapNintendoKey(int kc) {
+        switch (kc) {
+            case KeyEvent.KEYCODE_BUTTON_A: return KeyEvent.KEYCODE_BUTTON_B;
+            case KeyEvent.KEYCODE_BUTTON_B: return KeyEvent.KEYCODE_BUTTON_A;
+            case KeyEvent.KEYCODE_BUTTON_X: return KeyEvent.KEYCODE_BUTTON_Y;
+            case KeyEvent.KEYCODE_BUTTON_Y: return KeyEvent.KEYCODE_BUTTON_X;
+            default: return kc;
+        }
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event == null) return super.dispatchKeyEvent(null);
         int kc = event.getKeyCode();
-        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        int action = event.getAction();
+        boolean down = action == KeyEvent.ACTION_DOWN;
         boolean primerPulso = event.getRepeatCount() == 0;
 
-        if (down && primerPulso && (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_MODE)) {
+        if (kc == KeyEvent.KEYCODE_BUTTON_SELECT) {
+            selectPulsado = down;
+        } else if (kc == KeyEvent.KEYCODE_BUTTON_START) {
+            startPulsado = down;
+        }
+
+        if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_MODE) {
+            if (down && primerPulso) {
+                toggleMenu();
+            }
+            return true;
+        }
+        if (!menuAbierto && down && primerPulso
+                && ((kc == KeyEvent.KEYCODE_BUTTON_START && selectPulsado)
+                || (kc == KeyEvent.KEYCODE_BUTTON_SELECT && startPulsado))) {
             toggleMenu();
             return true;
         }
+
         if (menuAbierto) {
+            if (kc == KeyEvent.KEYCODE_VOLUME_UP
+                    || kc == KeyEvent.KEYCODE_VOLUME_DOWN
+                    || kc == KeyEvent.KEYCODE_VOLUME_MUTE) {
+                return super.dispatchKeyEvent(event);
+            }
             if (down) {
                 long now = SystemClock.uptimeMillis();
                 if (kc == KeyEvent.KEYCODE_BUTTON_R1 || kc == KeyEvent.KEYCODE_BUTTON_L1) {
@@ -765,12 +898,65 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     }
                     return true;
                 }
-                if (kc == KeyEvent.KEYCODE_BUTTON_B) {
+                if (kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_W) {
+                    if (primerPulso || now - ultimoMovKeyMs >= 170L) {
+                        ultimoMovKeyMs = now;
+                        moverSeleccion(-1);
+                    }
+                    return true;
+                }
+                if (kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_S) {
+                    if (primerPulso || now - ultimoMovKeyMs >= 170L) {
+                        ultimoMovKeyMs = now;
+                        moverSeleccion(1);
+                    }
+                    return true;
+                }
+                if (kc == KeyEvent.KEYCODE_DPAD_LEFT || kc == KeyEvent.KEYCODE_A) {
+                    if (primerPulso || now - ultimoAccionMs >= 90L) {
+                        ultimoAccionMs = now;
+                        cambiarFilaActual(-1);
+                    }
+                    return true;
+                }
+                if (kc == KeyEvent.KEYCODE_DPAD_RIGHT || kc == KeyEvent.KEYCODE_D) {
+                    if (primerPulso || now - ultimoAccionMs >= 90L) {
+                        ultimoAccionMs = now;
+                        cambiarFilaActual(1);
+                    }
+                    return true;
+                }
+                if (Ajustes.esBotonConfirmar(this, kc) || kc == KeyEvent.KEYCODE_SPACE) {
+                    if (primerPulso && now - ultimoAccionMs >= 110L) {
+                        ultimoAccionMs = now;
+                        activarFilaActual();
+                    }
+                    return true;
+                }
+                if (Ajustes.esBotonCancelar(this, kc)) {
                     if (primerPulso) cerrarMenu();
                     return true;
                 }
             }
-            return super.dispatchKeyEvent(event);
+            return true;
+        }
+
+        if (mUnityPlayer != null && Ajustes.esLayoutNintendo(this)) {
+            int remapped = remapNintendoKey(kc);
+            if (remapped != kc && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
+                KeyEvent swapped = new KeyEvent(
+                        event.getDownTime(),
+                        event.getEventTime(),
+                        action,
+                        remapped,
+                        event.getRepeatCount(),
+                        event.getMetaState(),
+                        event.getDeviceId(),
+                        event.getScanCode(),
+                        event.getFlags(),
+                        event.getSource());
+                return mUnityPlayer.injectEvent(swapped);
+            }
         }
         if (event.getAction() == KeyEvent.ACTION_MULTIPLE && mUnityPlayer != null) {
             return mUnityPlayer.injectEvent(event);
@@ -793,24 +979,33 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         return super.onTouchEvent(event);
     }
 
-    @Override public boolean onGenericMotionEvent(MotionEvent event) {
-        if (menuAbierto && (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-            float y = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > 0.5f
-                    ? event.getAxisValue(MotionEvent.AXIS_HAT_Y) : event.getAxisValue(MotionEvent.AXIS_Y);
-            long now = SystemClock.uptimeMillis();
-            if (Math.abs(y) > 0.6f && now - ultimoStickMs > 180L) {
-                ultimoStickMs = now;
-                int count = 0;
-                for (int i = 0; i < filasMenu.getChildCount(); i++) if (filasMenu.getChildAt(i).isFocusable()) count++;
-                if (count > 0) {
-                    filaIndice = (filaIndice + (y > 0 ? 1 : count - 1)) % count;
-                    enfocarFilaActual();
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (menuAbierto && event != null) {
+            int src = event.getSource();
+            boolean esMando = (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    || (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+            if (esMando) {
+                float y = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_Y))
+                        ? event.getAxisValue(MotionEvent.AXIS_HAT_Y) : event.getAxisValue(MotionEvent.AXIS_Y);
+                float x = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_X))
+                        ? event.getAxisValue(MotionEvent.AXIS_HAT_X) : event.getAxisValue(MotionEvent.AXIS_X);
+                long now = SystemClock.uptimeMillis();
+                if (Math.abs(y) > 0.55f && now - ultimoStickMs >= 190L) {
+                    ultimoStickMs = now;
+                    moverSeleccion(y > 0f ? 1 : -1);
+                } else if (Math.abs(y) < 0.25f) {
+                    ultimoStickMs = 0L;
                 }
+                if (Math.abs(x) > 0.55f && now - ultimoStickHMs >= 190L) {
+                    ultimoStickHMs = now;
+                    cambiarFilaActual(x > 0f ? 1 : -1);
+                } else if (Math.abs(x) < 0.25f) {
+                    ultimoStickHMs = 0L;
+                }
+                return true;
             }
-            return true;
         }
-        if (!menuAbierto && mUnityPlayer != null) return mUnityPlayer.onGenericMotionEvent(event);
-        return super.onGenericMotionEvent(event);
+        return super.dispatchGenericMotionEvent(event);
     }
 
     // ---- Vibración (portado de País Coronario) ----

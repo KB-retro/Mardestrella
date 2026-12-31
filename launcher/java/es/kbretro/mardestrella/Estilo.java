@@ -441,16 +441,60 @@ final class Estilo {
         return !tieneMandoConectado();
     }
 
+    static void marcarEnfocado(View view, boolean has) {
+        if (view == null) return;
+        Drawable bg = view.getBackground();
+        if (bg instanceof ExtremosDrawable) {
+            ((ExtremosDrawable) bg).setEnfocado(has);
+        } else if (bg instanceof GradientDrawable) {
+            GradientDrawable gd = (GradientDrawable) bg;
+            if (has) {
+                gd.setStroke(dp(view.getContext(), 2.5f), CIAN);
+            } else {
+                gd.setStroke(dp(view.getContext(), 2f), Color.rgb(255, 240, 186));
+            }
+        }
+        view.animate().scaleX(has ? 1.025f : 1f).scaleY(has ? 1.025f : 1f).setDuration(90).start();
+    }
+
     static void foco(View v, int radiusDp, Runnable alEnfocar) {
         v.setFocusable(true);
+        v.setFocusableInTouchMode(false);
         v.setOnFocusChangeListener((view, has) -> {
-            Drawable bg = view.getBackground();
-            if (bg instanceof ExtremosDrawable) {
-                ((ExtremosDrawable) bg).setEnfocado(has);
-            }
-            view.animate().scaleX(has ? 1.025f : 1f).scaleY(has ? 1.025f : 1f).setDuration(90).start();
+            marcarEnfocado(view, has);
             if (has && alEnfocar != null) alEnfocar.run();
         });
+    }
+
+    private static final class BackApi33 {
+        static Object register(Activity a, Runnable onBack) {
+            android.window.OnBackInvokedCallback cb = onBack::run;
+            a.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb);
+            return cb;
+        }
+
+        static void unregister(Activity a, Object token) {
+            a.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (android.window.OnBackInvokedCallback) token);
+        }
+    }
+
+    static Object registrarBack(Activity a, Runnable onBack) {
+        if (Build.VERSION.SDK_INT >= 33 && a != null && onBack != null) {
+            try {
+                return BackApi33.register(a, onBack);
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    static void desregistrarBack(Activity a, Object token) {
+        if (Build.VERSION.SDK_INT >= 33 && a != null && token != null) {
+            try {
+                BackApi33.unregister(a, token);
+            } catch (Throwable ignored) {}
+        }
     }
 
     static void pantallaCompleta(Activity a) {

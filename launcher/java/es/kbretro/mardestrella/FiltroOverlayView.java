@@ -52,6 +52,7 @@ final class FiltroOverlayView extends View {
 
     FiltroOverlayView(Context c) {
         super(c);
+        setWillNotDraw(false);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);

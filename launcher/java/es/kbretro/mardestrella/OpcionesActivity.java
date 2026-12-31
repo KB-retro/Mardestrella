@@ -10,9 +10,12 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -20,6 +23,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /** Pantalla de opciones siguiendo el orden y patrones de País Coronario. */
 public class OpcionesActivity extends Activity {
@@ -33,7 +39,27 @@ public class OpcionesActivity extends Activity {
     private static final String[] SECCIONES = { "Juego", "Sistema", "Imagen", "Controles", "Créditos" };
     private static final int REQ_PICK_BGM = 4102;
 
+    private static final class OpcionItem {
+        final View view;
+        final Runnable onActivate;
+        final Runnable onPrev;
+        final Runnable onNext;
+        OpcionItem(View view, Runnable onActivate, Runnable onPrev, Runnable onNext) {
+            this.view = view;
+            this.onActivate = onActivate;
+            this.onPrev = onPrev;
+            this.onNext = onNext;
+        }
+    }
+
     private int seccion = 0;
+    private int filaIndice = 0;
+    private final List<OpcionItem> items = new ArrayList<>();
+    private Object backCallbackToken = null;
+    private long ultimoAccionMs = 0L;
+    private long ultimoMovKeyMs = 0L;
+    private long ultimoStickVMs = 0L;
+    private long ultimoStickHMs = 0L;
     private LinearLayout pestanas, filas;
     private Estilo.SmoothScrollView desplazar;
     private View btnVolver;
@@ -51,6 +77,7 @@ public class OpcionesActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         seccion = getIntent().getIntExtra(SECCION, 0);
+        backCallbackToken = Estilo.registrarBack(this, this::finish);
 
         FrameLayout raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Estilo.FONDO);
@@ -115,7 +142,7 @@ public class OpcionesActivity extends Activity {
         lpa.bottomMargin = Estilo.dp(this, 6);
         panel.addView(aviso, lpa);
 
-        ayuda = Estilo.texto(this, Idioma.t(this, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver"), 12, Estilo.TEXTO, false);
+        ayuda = Estilo.texto(this, Ajustes.ayudaOpciones(this), 12, Estilo.TEXTO, false);
         ayuda.setGravity(Gravity.CENTER);
         ayuda.setBackground(Estilo.barra(this));
         ayuda.setPadding(Estilo.dp(this, 18), Estilo.dp(this, 7), Estilo.dp(this, 18), Estilo.dp(this, 7));
@@ -126,6 +153,12 @@ public class OpcionesActivity extends Activity {
         setContentView(raiz);
         Estilo.pantallaCompleta(this);
         mostrar();
+    }
+
+    @Override protected void onDestroy() {
+        Estilo.desregistrarBack(this, backCallbackToken);
+        backCallbackToken = null;
+        super.onDestroy();
     }
 
     @Override protected void onResume() {
@@ -173,9 +206,10 @@ public class OpcionesActivity extends Activity {
         uiHandler.removeCallbacks(ocultarAviso);
         if (aviso != null) aviso.setVisibility(View.GONE);
         notaBso = null;
+        items.clear();
         desplazar.cancelarAnim();
         desplazar.scrollTo(0, 0);
-        ayuda.setText(Idioma.t(this, "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver"));
+        ayuda.setText(Ajustes.ayudaOpciones(this));
 
         boolean esCuad = Estilo.esPantallaCuadrada(this);
         pestanas.removeAllViews();
@@ -188,7 +222,7 @@ public class OpcionesActivity extends Activity {
             t.setBackground(Estilo.pestana(this, i == seccion));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
             tp.setMargins(Estilo.dp(this, 2), 0, Estilo.dp(this, 2), 0);
-            t.setOnClickListener(v -> { seccion = n; mostrar(); });
+            t.setOnClickListener(v -> { seccion = n; filaIndice = 0; mostrar(); });
             Estilo.foco(t, 8, null);
             pestanas.addView(t, tp);
         }
@@ -338,6 +372,13 @@ public class OpcionesActivity extends Activity {
                     public int leer() { return Ajustes.touchMode(c); }
                     public void poner(int v) { Ajustes.setTouchMode(c, v); actualizarBtnVolver(); }
                 });
+                fila(Idioma.t(c, "Disposición de mando"), Idioma.ta(c, Ajustes.PAD_LAYOUT_ES), new Valor() {
+                    public int leer() { return Ajustes.padLayout(c); }
+                    public void poner(int v) {
+                        Ajustes.setPadLayout(c, v);
+                        if (ayuda != null) ayuda.setText(Ajustes.ayudaOpciones(c));
+                    }
+                });
                 fila(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
                     public void poner(int v) {
@@ -351,7 +392,9 @@ public class OpcionesActivity extends Activity {
                 });
                 botonAccion(Idioma.t(c, "↺  Restablecer esta sección"), false, () ->
                         confirmarRestablecer(false, () -> Ajustes.restablecerControles(c), "Ajustes de la sección restablecidos."));
-                nota(Idioma.t(c, "Oculta los botones en pantalla para consolas portátiles con mando físico.") + "\n" + JuegoActivity.diagnosticarVibracion(c));
+                nota(Idioma.t(c, "Xbox: botón inferior confirma · Nintendo: botón derecho confirma (A/B y X/Y intercambiados).")
+                        + "\n" + Idioma.t(c, "Oculta los botones en pantalla para consolas portátiles con mando físico.")
+                        + "\n" + JuegoActivity.diagnosticarVibracion(c));
                 break;
             }
 
@@ -411,16 +454,52 @@ public class OpcionesActivity extends Activity {
             }
         }
 
-        View focoInicial = null;
-        for (int i = 0; i < filas.getChildCount(); i++) {
-            View child = filas.getChildAt(i);
-            if (child.isFocusable()) { focoInicial = child; break; }
+        enfocarFilaActual();
+    }
+
+    private void enfocarFilaActual() {
+        int count = items.size();
+        if (count == 0) {
+            if (seccion >= 0 && seccion < pestanas.getChildCount()) pestanas.getChildAt(seccion).requestFocus();
+            return;
         }
-        if (focoInicial != null) focoInicial.requestFocus();
-        else if (seccion >= 0 && seccion < pestanas.getChildCount()) pestanas.getChildAt(seccion).requestFocus();
+        if (filaIndice < 0) filaIndice = 0;
+        if (filaIndice >= count) filaIndice = count - 1;
+        View chosen = null;
+        for (int i = 0; i < count; i++) {
+            View v = items.get(i).view;
+            boolean sel = (i == filaIndice);
+            Estilo.marcarEnfocado(v, sel);
+            if (sel) chosen = v;
+        }
+        if (chosen != null) {
+            chosen.requestFocus();
+            desplazar.centrarSuave(chosen);
+        }
+    }
+
+    private void moverSeleccion(int delta) {
+        int count = items.size();
+        if (count == 0) return;
+        filaIndice = (filaIndice + delta + count) % count;
+        enfocarFilaActual();
+    }
+
+    private void cambiarFilaActual(int delta) {
+        if (items.isEmpty() || filaIndice < 0 || filaIndice >= items.size()) return;
+        OpcionItem it = items.get(filaIndice);
+        if (delta > 0 && it.onNext != null) it.onNext.run();
+        else if (delta < 0 && it.onPrev != null) it.onPrev.run();
+    }
+
+    private void activarFilaActual() {
+        if (items.isEmpty() || filaIndice < 0 || filaIndice >= items.size()) return;
+        OpcionItem it = items.get(filaIndice);
+        if (it.onActivate != null) it.onActivate.run();
     }
 
     private void fila(String label, String[] opciones, Valor val) {
+        final int idx = items.size();
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -439,31 +518,24 @@ public class OpcionesActivity extends Activity {
         refrescar.run();
         row.addView(tvVal, new LinearLayout.LayoutParams(-2, -2));
 
-        Runnable cambiar = () -> {
-            int next = (val.leer() + 1) % opciones.length;
-            val.poner(next);
+        Runnable next = () -> {
+            val.poner((val.leer() + 1) % opciones.length);
             refrescar.run();
         };
-        row.setOnClickListener(v -> cambiar.run());
-        row.setOnKeyListener((v, kc, ev) -> {
-            if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
-            if (kc == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                val.poner((val.leer() + 1) % opciones.length);
-                refrescar.run();
-                return true;
-            }
-            if (kc == KeyEvent.KEYCODE_DPAD_LEFT) {
-                val.poner((val.leer() + opciones.length - 1) % opciones.length);
-                refrescar.run();
-                return true;
-            }
-            if (kc == KeyEvent.KEYCODE_BUTTON_A || kc == KeyEvent.KEYCODE_ENTER || kc == KeyEvent.KEYCODE_DPAD_CENTER) {
-                cambiar.run();
-                return true;
-            }
-            return false;
+        Runnable prev = () -> {
+            val.poner((val.leer() + opciones.length - 1) % opciones.length);
+            refrescar.run();
+        };
+        row.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+            next.run();
         });
-        Estilo.foco(row, 8, () -> desplazar.centrarSuave(row));
+        Estilo.foco(row, 8, () -> {
+            filaIndice = idx;
+            desplazar.centrarSuave(row);
+        });
+        items.add(new OpcionItem(row, next, prev, next));
         row.setTag(new Object[] { val, opciones, refrescar });
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -473,9 +545,19 @@ public class OpcionesActivity extends Activity {
     }
 
     private void botonAccion(String label, boolean acento, Runnable accion) {
+        final int idx = items.size();
         Button b = Estilo.boton(this, label, acento);
-        b.setOnClickListener(v -> accion.run());
-        Estilo.foco(b, 8, () -> desplazar.centrarSuave(b));
+        b.setOnClickListener(v -> {
+            filaIndice = idx;
+            enfocarFilaActual();
+            accion.run();
+        });
+        Estilo.foco(b, 8, () -> {
+            filaIndice = idx;
+            desplazar.centrarSuave(b);
+        });
+        items.add(new OpcionItem(b, accion, null, null));
+
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Estilo.dp(this, 5);
         lp.bottomMargin = Estilo.dp(this, 5);
@@ -505,18 +587,111 @@ public class OpcionesActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            int k = event.getKeyCode();
-            if (k == KeyEvent.KEYCODE_BUTTON_R1 || k == KeyEvent.KEYCODE_BUTTON_L1) {
-                seccion = (seccion + (k == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : SECCIONES.length - 1)) % SECCIONES.length;
-                mostrar();
-                return true;
+        if (event == null) return super.dispatchKeyEvent(null);
+        int k = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean primer = event.getRepeatCount() == 0;
+
+        if (k == KeyEvent.KEYCODE_VOLUME_UP
+                || k == KeyEvent.KEYCODE_VOLUME_DOWN
+                || k == KeyEvent.KEYCODE_VOLUME_MUTE) {
+            return super.dispatchKeyEvent(event);
+        }
+        if (k == KeyEvent.KEYCODE_BUTTON_R1 || k == KeyEvent.KEYCODE_BUTTON_L1) {
+            if (down && primer) {
+                long now = SystemClock.uptimeMillis();
+                if (now - ultimoAccionMs >= 90L) {
+                    ultimoAccionMs = now;
+                    seccion = (seccion + (k == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : SECCIONES.length - 1)) % SECCIONES.length;
+                    filaIndice = 0;
+                    mostrar();
+                }
             }
-            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_BUTTON_B) {
-                finish();
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_BACK || Ajustes.esBotonCancelar(this, k)) {
+            if (down && primer) finish();
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_W) {
+            if (down) {
+                long now = SystemClock.uptimeMillis();
+                if (primer || now - ultimoMovKeyMs >= 170L) {
+                    ultimoMovKeyMs = now;
+                    moverSeleccion(-1);
+                }
+            }
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_S) {
+            if (down) {
+                long now = SystemClock.uptimeMillis();
+                if (primer || now - ultimoMovKeyMs >= 170L) {
+                    ultimoMovKeyMs = now;
+                    moverSeleccion(1);
+                }
+            }
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_A) {
+            if (down) {
+                long now = SystemClock.uptimeMillis();
+                if (primer || now - ultimoAccionMs >= 90L) {
+                    ultimoAccionMs = now;
+                    cambiarFilaActual(-1);
+                }
+            }
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_RIGHT || k == KeyEvent.KEYCODE_D) {
+            if (down) {
+                long now = SystemClock.uptimeMillis();
+                if (primer || now - ultimoAccionMs >= 90L) {
+                    ultimoAccionMs = now;
+                    cambiarFilaActual(1);
+                }
+            }
+            return true;
+        }
+        if (Ajustes.esBotonConfirmar(this, k) || k == KeyEvent.KEYCODE_SPACE) {
+            if (down && primer) {
+                long now = SystemClock.uptimeMillis();
+                if (now - ultimoAccionMs >= 110L) {
+                    ultimoAccionMs = now;
+                    activarFilaActual();
+                }
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null) {
+            int src = event.getSource();
+            boolean esMando = (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    || (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+            if (esMando) {
+                float y = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_Y))
+                        ? event.getAxisValue(MotionEvent.AXIS_HAT_Y) : event.getAxisValue(MotionEvent.AXIS_Y);
+                float x = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_X))
+                        ? event.getAxisValue(MotionEvent.AXIS_HAT_X) : event.getAxisValue(MotionEvent.AXIS_X);
+                long now = SystemClock.uptimeMillis();
+                if (Math.abs(y) > 0.55f && now - ultimoStickVMs >= 190L) {
+                    ultimoStickVMs = now;
+                    moverSeleccion(y > 0f ? 1 : -1);
+                } else if (Math.abs(y) < 0.25f) {
+                    ultimoStickVMs = 0L;
+                }
+                if (Math.abs(x) > 0.55f && now - ultimoStickHMs >= 190L) {
+                    ultimoStickHMs = now;
+                    cambiarFilaActual(x > 0f ? 1 : -1);
+                } else if (Math.abs(x) < 0.25f) {
+                    ultimoStickHMs = 0L;
+                }
                 return true;
             }
         }
-        return super.dispatchKeyEvent(event);
+        return super.dispatchGenericMotionEvent(event);
     }
 }

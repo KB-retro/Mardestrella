@@ -2,6 +2,7 @@ package es.kbretro.mardestrella;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.view.KeyEvent;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -11,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.3";
+    static final String VERSION = "1.0.4";
 
     // Claves
     private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
@@ -21,6 +22,7 @@ final class Ajustes {
     private static final String K_STRETCH       = "pixel_stretch";
     private static final String K_FPS           = "target_fps";         // 30 / 60 / 120
     private static final String K_TOUCH         = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
+    private static final String K_PAD_LAYOUT    = "pad_layout";         // 0=Xbox, 1=Nintendo
     private static final String K_VIBRACION     = "vibracion";
     private static final String K_FPS_COUNTER   = "fps_counter";
     private static final String K_MUSICA        = "musica_lanzador";
@@ -28,6 +30,7 @@ final class Ajustes {
     private static final String K_LANGUAGE      = "language";           // 0=Auto, 1=ES, 2=EN
     private static final String K_INTRO_VISTA   = "intro_vista";
     private static final String K_SAFE_MODE     = "safe_mode";
+    private static final String K_LAST_VERSION  = "last_version";
 
     // Filtros gráficos y shaders (opciones de País Coronario / Crow Country)
     private static final String K_VISUAL_FILTER = "visual_filter";      // 0..8
@@ -40,6 +43,7 @@ final class Ajustes {
     static final int[] FOV_X100_VALS = { 100, 110, 120, 135, 150, 175, 200 };
     static final String[] FOV_LABELS = { "1.0x", "1.10x", "1.20x", "1.35x", "1.50x", "1.75x", "2.0x" };
     static final int[] FPS_VALS = { 30, 60, 120 };
+    static final String[] PAD_LAYOUT_ES = { "Xbox (A abajo / B der.)", "Nintendo (A der. / B abajo)" };
 
     static final String[] FILTROS_ES = {
             "Original",
@@ -178,6 +182,19 @@ final class Ajustes {
         return sb.length() > 0 ? sb.toString() : "Sin errores registrados.";
     }
 
+    static void migrarVersion(Context c) {
+        String prev = prefs(c).getString(K_LAST_VERSION, "");
+        if (!VERSION.equals(prev)) {
+            prefs(c).edit()
+                    .putString(K_LAST_VERSION, VERSION)
+                    .putBoolean(K_SAFE_MODE, false)
+                    .apply();
+            limpiarUltimoError(c);
+            limpiarTrace(c);
+            sincronizarIni(c);
+        }
+    }
+
     static void sincronizarIni(Context c) {
         try {
             StringBuilder sb = new StringBuilder();
@@ -189,6 +206,7 @@ final class Ajustes {
             sb.append("pixelStretch=").append(pixelStretch(c) ? 1 : 0).append('\n');
             sb.append("targetFps=").append(targetFps(c)).append('\n');
             sb.append("touchMode=").append(touchMode(c)).append('\n');
+            sb.append("padLayout=").append(padLayout(c)).append('\n');
             sb.append("visualFilter=").append(visualFilter(c)).append('\n');
             sb.append("crtEnabled=").append(crtEnabled(c) ? 1 : 0).append('\n');
             sb.append("ditherEnabled=").append(ditherEnabled(c) ? 1 : 0).append('\n');
@@ -236,6 +254,41 @@ final class Ajustes {
 
     static int touchMode(Context c) { return Math.max(0, Math.min(2, prefs(c).getInt(K_TOUCH, 0))); }
     static void setTouchMode(Context c, int v) { putInt(c, K_TOUCH, Math.max(0, Math.min(2, v))); }
+
+    static int padLayout(Context c) { return Math.max(0, Math.min(1, prefs(c).getInt(K_PAD_LAYOUT, 0))); }
+    static void setPadLayout(Context c, int v) { putInt(c, K_PAD_LAYOUT, Math.max(0, Math.min(1, v))); }
+    static boolean esLayoutNintendo(Context c) { return padLayout(c) == 1; }
+
+    static boolean esBotonConfirmar(Context c, int kc) {
+        int btn = esLayoutNintendo(c) ? KeyEvent.KEYCODE_BUTTON_B : KeyEvent.KEYCODE_BUTTON_A;
+        return kc == btn
+                || kc == KeyEvent.KEYCODE_DPAD_CENTER
+                || kc == KeyEvent.KEYCODE_ENTER
+                || kc == KeyEvent.KEYCODE_NUMPAD_ENTER;
+    }
+
+    static boolean esBotonCancelar(Context c, int kc) {
+        int btn = esLayoutNintendo(c) ? KeyEvent.KEYCODE_BUTTON_A : KeyEvent.KEYCODE_BUTTON_B;
+        return kc == btn || kc == KeyEvent.KEYCODE_ESCAPE;
+    }
+
+    static String ayudaOpciones(Context c) {
+        return Idioma.t(c, esLayoutNintendo(c)
+                ? "Ⓐ(der) / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ(abj) volver"
+                : "Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver");
+    }
+
+    static String ayudaLanzador(Context c) {
+        return Idioma.t(c, esLayoutNintendo(c)
+                ? "◀ ▶ elegir  ·  Ⓐ(der) abrir  ·  Ⓑ(abj) salir"
+                : "◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir");
+    }
+
+    static String ayudaSalir(Context c) {
+        return Idioma.t(c, esLayoutNintendo(c)
+                ? "◀ ▶ elegir  ·  Ⓐ(der) confirmar  ·  Ⓑ(abj) cancelar"
+                : "◀ ▶ elegir  ·  Ⓐ confirmar  ·  Ⓑ cancelar");
+    }
 
     static boolean vibracion(Context c) { return prefs(c).getBoolean(K_VIBRACION, true); }
     static void setVibracion(Context c, boolean v) { putBool(c, K_VIBRACION, v); }
@@ -309,6 +362,7 @@ final class Ajustes {
     static void restablecerControles(Context c) {
         prefs(c).edit()
                 .putInt(K_TOUCH, 0)
+                .putInt(K_PAD_LAYOUT, 0)
                 .putBoolean(K_VIBRACION, true)
                 .apply();
         sincronizarIni(c);

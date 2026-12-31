@@ -298,11 +298,19 @@ bool A64HookFunction(void* symbol, void* replace, void** result) {
 
     uint32_t* target = reinterpret_cast<uint32_t*>(symbol);
     const uint64_t dest = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(replace));
-    // Write .quad target first, publish with DMB ISHST, then atomically replace first 8 bytes (LDR X17, #8; BR X17)
-    std::memcpy(target + 2, &dest, sizeof(dest));
+    const uint32_t destLo = static_cast<uint32_t>(dest & 0xFFFFFFFFull);
+    const uint32_t destHi = static_cast<uint32_t>(dest >> 32);
+    __atomic_store_n(target + 2, destLo, __ATOMIC_RELAXED);
+    __atomic_store_n(target + 3, destHi, __ATOMIC_RELAXED);
     __asm__ volatile("dmb ishst" ::: "memory");
-    const uint64_t stub = (static_cast<uint64_t>(0xD61F0220u) << 32) | 0x58000051u;
-    __atomic_store_n(reinterpret_cast<uint64_t*>(target), stub, __ATOMIC_RELEASE);
+    if ((addr & 7u) == 0) {
+        const uint64_t stub = (static_cast<uint64_t>(0xD61F0220u) << 32) | 0x58000051u;
+        __atomic_store_n(reinterpret_cast<uint64_t*>(target), stub, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(target + 1, 0xD61F0220u, __ATOMIC_RELEASE);
+        __asm__ volatile("dmb ishst" ::: "memory");
+        __atomic_store_n(target + 0, 0x58000051u, __ATOMIC_RELEASE);
+    }
     __builtin___clear_cache(reinterpret_cast<char*>(symbol), reinterpret_cast<char*>(symbol) + kHookBytes);
     SetPageProt(symbol, kHookBytes, PROT_READ | PROT_EXEC);
     return true;

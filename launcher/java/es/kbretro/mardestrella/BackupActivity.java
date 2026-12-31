@@ -5,8 +5,11 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -28,9 +31,14 @@ public class BackupActivity extends Activity {
     private static final int REQ_EXPORT = 5101;
     private static final int REQ_IMPORT = 5102;
     private TextView estado;
+    private Button[] botones;
+    private int filaIndice = 0;
+    private Object backCallbackToken = null;
+    private long ultimoStickMs = 0L;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        backCallbackToken = Estilo.registrarBack(this, this::finish);
 
         FrameLayout raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Estilo.FONDO);
@@ -61,26 +69,36 @@ public class BackupActivity extends Activity {
 
         Button btnExp = Estilo.boton(this, Idioma.t(this, "Exportar partidas (.zip)"), true);
         btnExp.setOnClickListener(v -> {
+            filaIndice = 0;
+            enfocarActual();
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/zip");
             i.putExtra(Intent.EXTRA_TITLE, "SeaOfStars-Saves-Backup.zip");
             startActivityForResult(i, REQ_EXPORT);
         });
-        Estilo.foco(btnExp, 8, null);
+        Estilo.foco(btnExp, 8, () -> filaIndice = 0);
 
         Button btnImp = Estilo.boton(this, Idioma.t(this, "Importar partidas (.zip)"), false);
         btnImp.setOnClickListener(v -> {
+            filaIndice = 1;
+            enfocarActual();
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/zip");
             startActivityForResult(i, REQ_IMPORT);
         });
-        Estilo.foco(btnImp, 8, null);
+        Estilo.foco(btnImp, 8, () -> filaIndice = 1);
 
         Button btnVolver = Estilo.boton(this, Idioma.t(this, "Volver"), false);
-        btnVolver.setOnClickListener(v -> finish());
-        Estilo.foco(btnVolver, 8, null);
+        btnVolver.setOnClickListener(v -> {
+            filaIndice = 2;
+            enfocarActual();
+            finish();
+        });
+        Estilo.foco(btnVolver, 8, () -> filaIndice = 2);
+
+        botones = new Button[] { btnExp, btnImp, btnVolver };
 
         LinearLayout.LayoutParams lpBtn = new LinearLayout.LayoutParams(-1, -2);
         lpBtn.topMargin = Estilo.dp(this, 6);
@@ -93,7 +111,21 @@ public class BackupActivity extends Activity {
         raiz.addView(panel, new FrameLayout.LayoutParams(sz[0], -2, Gravity.CENTER));
         setContentView(raiz);
         Estilo.pantallaCompleta(this);
-        btnExp.requestFocus();
+        enfocarActual();
+    }
+
+    @Override protected void onDestroy() {
+        Estilo.desregistrarBack(this, backCallbackToken);
+        backCallbackToken = null;
+        super.onDestroy();
+    }
+
+    private void enfocarActual() {
+        if (botones == null || botones.length == 0) return;
+        for (int i = 0; i < botones.length; i++) {
+            Estilo.marcarEnfocado(botones[i], i == filaIndice);
+        }
+        botones[filaIndice].requestFocus();
     }
 
     private void addDirToZip(File root, File cur, ZipOutputStream zos, int[] count) throws Exception {
@@ -160,11 +192,57 @@ public class BackupActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN
-                && (event.getKeyCode() == KeyEvent.KEYCODE_BACK || event.getKeyCode() == KeyEvent.KEYCODE_BUTTON_B)) {
-            finish();
+        if (event == null) return super.dispatchKeyEvent(null);
+        int kc = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean primer = event.getRepeatCount() == 0;
+
+        if (kc == KeyEvent.KEYCODE_BACK || Ajustes.esBotonCancelar(this, kc)) {
+            if (down && primer) finish();
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_DPAD_UP || kc == KeyEvent.KEYCODE_W) {
+            if (down && botones != null && botones.length > 0) {
+                filaIndice = (filaIndice + botones.length - 1) % botones.length;
+                enfocarActual();
+            }
+            return true;
+        }
+        if (kc == KeyEvent.KEYCODE_DPAD_DOWN || kc == KeyEvent.KEYCODE_S) {
+            if (down && botones != null && botones.length > 0) {
+                filaIndice = (filaIndice + 1) % botones.length;
+                enfocarActual();
+            }
+            return true;
+        }
+        if (Ajustes.esBotonConfirmar(this, kc)) {
+            if (down && primer && botones != null && filaIndice >= 0 && filaIndice < botones.length) {
+                botones[filaIndice].performClick();
+            }
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event != null) {
+            int src = event.getSource();
+            boolean esMando = (src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    || (src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+            if (esMando && botones != null && botones.length > 0) {
+                float y = Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > Math.abs(event.getAxisValue(MotionEvent.AXIS_Y))
+                        ? event.getAxisValue(MotionEvent.AXIS_HAT_Y) : event.getAxisValue(MotionEvent.AXIS_Y);
+                long now = SystemClock.uptimeMillis();
+                if (Math.abs(y) > 0.55f && now - ultimoStickMs >= 190L) {
+                    ultimoStickMs = now;
+                    filaIndice = (filaIndice + (y > 0f ? 1 : botones.length - 1)) % botones.length;
+                    enfocarActual();
+                } else if (Math.abs(y) < 0.25f) {
+                    ultimoStickMs = 0L;
+                }
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
     }
 }

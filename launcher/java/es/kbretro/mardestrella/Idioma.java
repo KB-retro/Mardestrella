@@ -41,6 +41,9 @@ final class Idioma {
         EN.put("◀ ▶ elegir  ·  Ⓐ abrir  ·  Ⓑ salir", "◀ ▶ choose  ·  Ⓐ open  ·  Ⓑ exit");
         EN.put("Ⓐ / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ volver", "Ⓐ / ◀ ▶ change  ·  L1 / R1 section  ·  Ⓑ back");
         EN.put("◀ ▶ elegir  ·  Ⓐ confirmar  ·  Ⓑ cancelar", "◀ ▶ choose  ·  Ⓐ confirm  ·  Ⓑ cancel");
+        EN.put("Ⓐ(der) / ◀ ▶ cambiar  ·  L1 / R1 sección  ·  Ⓑ(abj) volver", "Ⓐ(right) / ◀ ▶ change  ·  L1 / R1 section  ·  Ⓑ(bottom) back");
+        EN.put("◀ ▶ elegir  ·  Ⓐ(der) abrir  ·  Ⓑ(abj) salir", "◀ ▶ choose  ·  Ⓐ(right) open  ·  Ⓑ(bottom) exit");
+        EN.put("◀ ▶ elegir  ·  Ⓐ(der) confirmar  ·  Ⓑ(abj) cancelar", "◀ ▶ choose  ·  Ⓐ(right) confirm  ·  Ⓑ(bottom) cancel");
 
         // Diálogo salir
         EN.put("¿Quieres salir?", "Exit launcher?");
@@ -54,6 +57,8 @@ final class Idioma {
         EN.put("🛡 Modo seguro", "🛡 Safe mode");
         EN.put("Modo seguro (sin hooks)", "Safe mode (no hooks)");
         EN.put("Modo seguro activo (sin hooks nativos)", "Safe mode active (native hooks disabled)");
+        EN.put("Hooks nativos activados.", "Native hooks activated.");
+        EN.put("Modo seguro: reinicia el juego para aplicar.", "Safe mode: restart game to apply.");
 
         // Opciones - Juego
         EN.put("▶  Jugar ahora", "▶  Play now");
@@ -117,6 +122,10 @@ final class Idioma {
 
         // Opciones - Controles
         EN.put("Controles táctiles", "Touch controls");
+        EN.put("Disposición de mando", "Controller layout");
+        EN.put("Xbox (A abajo / B der.)", "Xbox (A bottom / B right)");
+        EN.put("Nintendo (A der. / B abajo)", "Nintendo (A right / B bottom)");
+        EN.put("Xbox: botón inferior confirma · Nintendo: botón derecho confirma (A/B y X/Y intercambiados).", "Xbox: bottom button confirms · Nintendo: right button confirms (A/B & X/Y swapped).");
         EN.put("Vibración", "Vibration");
         EN.put("📳  Probar vibración", "📳  Test vibration");
         EN.put("Oculta los botones en pantalla para consolas portátiles con mando físico.", "Hides on-screen buttons for handhelds with physical controls.");
