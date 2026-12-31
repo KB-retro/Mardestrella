@@ -83,42 +83,41 @@ final class Idioma {
         // Opciones - Imagen
         EN.put("Relación de aspecto", "Aspect ratio");
         EN.put("Zoom / FOV", "Zoom / FOV");
+        EN.put("Zoom de cámara", "Camera zoom");
+        EN.put("Filtrado de píxel", "Pixel filtering");
+        EN.put("Ajuste de pantalla", "Screen fit");
+        EN.put("Escala entera (Bordes)", "Integer scale (Borders)");
+        EN.put("Llenar pantalla", "Fill screen");
+        EN.put("Intensidad del filtro", "Filter intensity");
         EN.put("Barras de cinemática", "Cutscene bars");
         EN.put("Ignorar Safe Area", "Ignore Safe Area");
         EN.put("Escalado Pixel-Perfect", "Pixel-Perfect scaling");
         EN.put("Frecuencia objetivo", "Target frame rate");
         EN.put("Los cambios se aplican al instante dentro del juego.", "Changes apply live while playing.");
 
-        // Filtros gráficos y shaders (tipo País Coronario)
+        // Zoom Sea of Stars
+        EN.put("75% (Amplio 480p)", "75% (Wide 480p)");
+        EN.put("83% (Semi-amplio)", "83% (Semi-wide)");
+        EN.put("91% (Equilibrado)", "91% (Balanced)");
+        EN.put("100% (Nativo 360p)", "100% (Native 360p)");
+        EN.put("111% (Cercano)", "111% (Close)");
+        EN.put("125% (Muy cercano)", "125% (Closer)");
+
+        // Filtros pixel-art adaptados a Sea of Stars
         EN.put("Filtro visual", "Visual filter");
-        EN.put("Filtro CRT", "CRT filter");
-        EN.put("Dithering PSX", "PSX dithering");
-        EN.put("Antialiasing / Reescalado", "Antialiasing / Upscaler");
-        EN.put("Nitidez FSR / CAS", "FSR / CAS sharpness");
-        EN.put("Escala de resolución", "Resolution scale");
         EN.put("Original", "Original");
-        EN.put("PSX Retro (Dither)", "PSX Retro (Dither)");
+        EN.put("CRT PVM (Suave)", "CRT PVM (Soft)");
         EN.put("CRT Trinitron", "CRT Trinitron");
-        EN.put("VHS Terror 1990", "VHS Horror 1990");
-        EN.put("Cine Survival", "Survival Cinema");
-        EN.put("Noir (B/N)", "Noir (B&W)");
-        EN.put("Visión Nocturna", "Night Vision");
-        EN.put("Colores Vivos", "Vivid Colors");
-        EN.put("Líneas de escaneo", "Scanlines");
-        EN.put("Desactivado", "Disabled");
-        EN.put("FXAA", "FXAA");
-        EN.put("AMD CAS (Nitidez)", "AMD CAS (Sharpness)");
-        EN.put("AMD FSR 1.0", "AMD FSR 1.0");
-        EN.put("FXAA + AMD FSR 1.0", "FXAA + AMD FSR 1.0");
+        EN.put("LCD Portátil", "Handheld LCD");
+        EN.put("Scanlines Limpias", "Clean Scanlines");
+        EN.put("Solsticio Cálido", "Warm Solstice");
+        EN.put("Noche Lunar", "Lunar Night");
+        EN.put("Pixel-AA (Recomendado)", "Pixel-AA (Recommended)");
+        EN.put("Píxel Puro (Point)", "Sharp Pixel (Point)");
+        EN.put("Suave (Bilineal)", "Soft (Bilinear)");
         EN.put("Suave", "Soft");
         EN.put("Media", "Medium");
         EN.put("Alta", "High");
-        EN.put("Máxima", "Max");
-        EN.put("0.5x (Rápido)", "0.5x (Fast)");
-        EN.put("0.75x (Equilibrado)", "0.75x (Balanced)");
-        EN.put("1.0x (Nativa)", "1.0x (Native)");
-        EN.put("1.25x (Nítido)", "1.25x (Sharp)");
-        EN.put("1.5x (Ultra)", "1.5x (Ultra)");
 
         // Opciones - Controles
         EN.put("Controles táctiles", "Touch controls");

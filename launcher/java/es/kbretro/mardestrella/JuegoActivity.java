@@ -640,7 +640,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         confirmarRestablecer(false, () -> Ajustes.restablecerSistema(c), "Ajustes de la sección restablecidos."));
                 break;
 
-            case 2: // Imagen (con filtros y shaders tipo País Coronario)
+            case 2: // Imagen (adaptada a Sea of Stars)
                 final TextView[] prev = new TextView[1];
                 filaOpcion(Idioma.t(c, "Relación de aspecto"),
                         Idioma.ta(c, "Auto (Pantalla)", "4:3 Real", "16:9", "16:10", "3:2"),
@@ -652,7 +652,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                                 if (prev[0] != null) prev[0].setText(Ajustes.resumenResolucion(c, sw, sh));
                             }
                         });
-                filaOpcion(Idioma.t(c, "Zoom / FOV"), Ajustes.FOV_LABELS, new Valor() {
+                filaOpcion(Idioma.t(c, "Zoom de cámara"), Idioma.ta(c, Ajustes.FOV_LABELS_ES), new Valor() {
                     public int leer() { return Ajustes.fovIndex(c); }
                     public void poner(int v) {
                         Ajustes.setFovIndex(c, v);
@@ -660,29 +660,21 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                         if (prev[0] != null) prev[0].setText(Ajustes.resumenResolucion(c, sw, sh));
                     }
                 });
+                filaOpcion(Idioma.t(c, "Filtrado de píxel"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
+                    public int leer() { return Ajustes.upscalerMode(c); }
+                    public void poner(int v) { Ajustes.setUpscalerMode(c, v); aplicarLive(); }
+                });
+                filaOpcion(Idioma.t(c, "Ajuste de pantalla"), Idioma.ta(c, "Escala entera (Bordes)", "Llenar pantalla"), new Valor() {
+                    public int leer() { return Ajustes.pixelStretch(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setPixelStretch(c, v == 1); aplicarLive(); }
+                });
                 filaOpcion(Idioma.t(c, "Filtro visual"), Idioma.ta(c, Ajustes.FILTROS_ES), new Valor() {
                     public int leer() { return Ajustes.visualFilter(c); }
                     public void poner(int v) { Ajustes.setVisualFilter(c, v); aplicarLive(); }
                 });
-                filaOpcion(Idioma.t(c, "Filtro CRT"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.crtEnabled(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setCrtEnabled(c, v == 1); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Dithering PSX"), Idioma.ta(c, "No", "Sí"), new Valor() {
-                    public int leer() { return Ajustes.ditherEnabled(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setDitherEnabled(c, v == 1); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Antialiasing / Reescalado"), Idioma.ta(c, Ajustes.UPSCALER_ES), new Valor() {
-                    public int leer() { return Ajustes.upscalerMode(c); }
-                    public void poner(int v) { Ajustes.setUpscalerMode(c, v); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Nitidez FSR / CAS"), Idioma.ta(c, Ajustes.NITIDEZ_ES), new Valor() {
+                filaOpcion(Idioma.t(c, "Intensidad del filtro"), Idioma.ta(c, Ajustes.INTENSIDAD_ES), new Valor() {
                     public int leer() { return Ajustes.sharpness(c); }
                     public void poner(int v) { Ajustes.setSharpness(c, v); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Escala de resolución"), Idioma.ta(c, Ajustes.RES_SCALE_ES), new Valor() {
-                    public int leer() { return Ajustes.resScale(c); }
-                    public void poner(int v) { Ajustes.setResScale(c, v); aplicarLive(); }
                 });
                 filaOpcion(Idioma.t(c, "Barras de cinemática"), Idioma.ta(c, "Mostrar", "Ocultar"), new Valor() {
                     public int leer() { return Ajustes.hideCutsceneBars(c) ? 1 : 0; }
@@ -691,10 +683,6 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 filaOpcion(Idioma.t(c, "Ignorar Safe Area"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.ignoreSafeArea(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setIgnoreSafeArea(c, v == 1); aplicarLive(); }
-                });
-                filaOpcion(Idioma.t(c, "Escalado Pixel-Perfect"), Idioma.ta(c, "Nítido", "Estirar"), new Valor() {
-                    public int leer() { return Ajustes.pixelStretch(c) ? 1 : 0; }
-                    public void poner(int v) { Ajustes.setPixelStretch(c, v == 1); aplicarLive(); }
                 });
                 filaOpcion(Idioma.t(c, "Frecuencia objetivo"), new String[] { "30 FPS", "60 FPS", "120 FPS" }, new Valor() {
                     public int leer() {

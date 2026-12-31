@@ -12,35 +12,33 @@ namespace config {
 struct ModConfig {
     // 0=Auto (screen), 1=4:3, 2=16:9, 3=16:10, 4=3:2
     std::atomic<int> aspectMode{0};
-    // Multiplier stored as integer hundredths (100..200 => 1.00..2.00)
+    // Camera zoom percentage (75..125 => 0.75x..1.25x, 100 = native 360p height)
     std::atomic<int> fovX100{100};
     std::atomic<bool> hideCutsceneBars{true};
     std::atomic<bool> ignoreSafeArea{true};
-    std::atomic<bool> pixelStretch{false};
+    std::atomic<bool> pixelStretch{true};
     std::atomic<int> targetFps{60};
     // 0=Auto, 1=Siempre, 2=Desactivados
     std::atomic<int> touchMode{0};
-    // Graphics filters & upscaler (Crow Country options)
-    std::atomic<int> visualFilter{0};   // 0..8
+    // Pixel-art visual filters & real URP scaling mode
+    std::atomic<int> visualFilter{0};   // 0..6
     std::atomic<bool> crtEnabled{false};
     std::atomic<bool> ditherEnabled{false};
-    std::atomic<int> upscalerMode{0};   // 0=Off, 1=FXAA, 2=CAS, 3=FSR 1.0, 4=FXAA+FSR
-    std::atomic<int> sharpness{1};      // 0..3
-    std::atomic<int> resScaleIdx{2};    // 0..4 => 0.5, 0.75, 1.0, 1.25, 1.5
+    std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear
+    std::atomic<int> sharpness{1};      // 0=Suave, 1=Media, 2=Alta (filter intensity)
+    std::atomic<int> resScaleIdx{2};    // kept for JNI signature stability (URP renderScale forced to 1.0)
     std::atomic<uint32_t> generation{1};
 };
 
 inline ModConfig g{};
 inline std::string g_iniPath;
 
-inline float FovMultiplier() {
-    return std::clamp(g.fovX100.load(std::memory_order_relaxed), 100, 200) / 100.0f;
+inline float ZoomFactor() {
+    return std::clamp(g.fovX100.load(std::memory_order_relaxed), 75, 125) / 100.0f;
 }
 
 inline float ResScaleValue() {
-    static constexpr float kScales[5] = { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f };
-    const int idx = std::clamp(g.resScaleIdx.load(std::memory_order_relaxed), 0, 4);
-    return kScales[idx];
+    return 1.0f;
 }
 
 inline std::string ErrorLogPath() {
@@ -62,18 +60,18 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
                         int visualFilter, bool crtEnabled, bool ditherEnabled,
                         int upscalerMode, int sharpness, int resScaleIdx) {
     g.aspectMode.store(std::clamp(aspectMode, 0, 4), std::memory_order_relaxed);
-    g.fovX100.store(std::clamp(fovX100, 100, 200), std::memory_order_relaxed);
+    g.fovX100.store(std::clamp(fovX100, 75, 125), std::memory_order_relaxed);
     g.hideCutsceneBars.store(hideCutsceneBars, std::memory_order_relaxed);
     g.ignoreSafeArea.store(ignoreSafeArea, std::memory_order_relaxed);
     g.pixelStretch.store(pixelStretch, std::memory_order_relaxed);
     if (targetFps != 30 && targetFps != 60 && targetFps != 120) targetFps = 60;
     g.targetFps.store(targetFps, std::memory_order_relaxed);
     g.touchMode.store(std::clamp(touchMode, 0, 2), std::memory_order_relaxed);
-    g.visualFilter.store(std::clamp(visualFilter, 0, 8), std::memory_order_relaxed);
+    g.visualFilter.store(std::clamp(visualFilter, 0, 6), std::memory_order_relaxed);
     g.crtEnabled.store(crtEnabled, std::memory_order_relaxed);
     g.ditherEnabled.store(ditherEnabled, std::memory_order_relaxed);
-    g.upscalerMode.store(std::clamp(upscalerMode, 0, 4), std::memory_order_relaxed);
-    g.sharpness.store(std::clamp(sharpness, 0, 3), std::memory_order_relaxed);
+    g.upscalerMode.store(std::clamp(upscalerMode, 0, 2), std::memory_order_relaxed);
+    g.sharpness.store(std::clamp(sharpness, 0, 2), std::memory_order_relaxed);
     g.resScaleIdx.store(std::clamp(resScaleIdx, 0, 4), std::memory_order_relaxed);
     g.generation.fetch_add(1, std::memory_order_release);
 }

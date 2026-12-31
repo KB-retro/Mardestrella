@@ -40,7 +40,6 @@ namespace {
 constexpr float kGameW = 640.0f;
 constexpr float kGameH = 360.0f;
 constexpr float kGameAspect = kGameW / kGameH;
-constexpr const char* kPlainColorSprite = "ui-white-square";
 
 std::atomic<bool> g_threadStarted{false};
 std::atomic<bool> g_hooksInstalled{false};
@@ -122,7 +121,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.4 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.5 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -190,12 +189,8 @@ void InstallCrashHandlerSignals() {
 int (*fnScreenGetWidth)() = nullptr;
 int (*fnScreenGetHeight)() = nullptr;
 void (*fnScreenGetSafeAreaInjected)(Rect* out) = nullptr;
-bool (*fnCameraIsOrtho)(void* cam) = nullptr;
-float (*fnCameraGetOrthoSize)(void* cam) = nullptr;
-void (*fnCameraSetOrthoSize)(void* cam, float value) = nullptr;
 int (*fnAppGetTargetFps)() = nullptr;
 void (*fnAppSetTargetFps)(int fps) = nullptr;
-il2cpp::String* (*fnObjectGetName)(void* obj) = nullptr;
 void* (*fnComponentGetTransform)(void* comp) = nullptr;
 void (*fnTransformSetLocalScaleInjected)(void* tf, const Vec3* scale) = nullptr;
 void (*fnRectTransformGetRectInjected)(void* rt, Rect* out) = nullptr;
@@ -210,14 +205,16 @@ void (*fnUrpSetUpscaleMethod)(void* self, int upscaleMethod, const void* method)
 void (*fnUrpSetMsaa)(void* self, int count, const void* method) = nullptr;
 
 // Resolved IL2CPP classes & field offsets
-il2cpp::Class* g_clsImage = nullptr;
-std::size_t g_offImageSprite = 0;
-
 il2cpp::Class* g_clsCutsceneBars = nullptr;
+
+std::size_t g_offGameResPpc = 0;
+bool g_hasGameResPpc = false;
+std::atomic<void*> g_gamePpc{nullptr};
 
 std::size_t g_offPpcRefX = 0;
 std::size_t g_offPpcRefY = 0;
-std::size_t g_offPpcCam = 0;
+std::size_t g_offPpcStretch = 0;
+bool g_hasPpcStretch = false;
 bool g_hasPpcFields = false;
 
 std::size_t g_offSosStretch = 0;
@@ -247,11 +244,11 @@ void (*fnTouchShowUI)(void* self, const void* method) = nullptr;
 
 // Original function pointers
 void (*origScreenGetSafeAreaInjected)(Rect* out) = nullptr;
-void (*origCameraSetOrthoSize)(void* cam, float val) = nullptr;
 
 Vec2Int (*origCalcFittedRes)(Vec2Int refRes, Vec2 maxAR, Vec2 minAR, const void* method) = nullptr;
 void (*origMobileLateUpdate)(void* self, const void* method) = nullptr;
 void (*origResCtrlProcess)(void* self, const void* method) = nullptr;
+void (*origGameSetResolution)(void* self, Vec2Int res, const void* method) = nullptr;
 
 Vec2Int (*origPpcOffscreenRTSize)(void* self, const void* method) = nullptr;
 void (*origPpcUpdateCamera)(void* self, const void* method) = nullptr;
@@ -259,7 +256,6 @@ void (*origSosDoThing)(void* self, const void* method) = nullptr;
 void (*origCamResDoThing)(void* self, const void* method) = nullptr;
 
 void (*origUiApplyLetterbox)(void* self, Vec2Int res, const void* method) = nullptr;
-Rect (*origGraphicGetPixelAdjustedRect)(void* self, const void* method) = nullptr;
 void (*origViewPlayIn)(void* self, const void* method) = nullptr;
 void (*origSafeAreaApply)(void* self, Rect safeArea, const void* method) = nullptr;
 
@@ -304,29 +300,32 @@ inline float TargetAspect(Vec2Int screen) {
     }
 }
 
-inline Vec2Int ComputeFittedSize(Vec2Int screen) {
-    const float aspect = TargetAspect(screen);
-    const float mult = config::FovMultiplier();
-    Vec2Int out;
+inline Vec2Int ComputeUiSize(Vec2Int /*screen*/) {
+    const float aspect = TargetAspect(CurrentScreen());
+    if (std::fabs(aspect - (4.0f / 3.0f)) < 0.01f) {
+        return {640, 480};
+    }
     if (aspect >= kGameAspect) {
-        const int h = RoundToEven(kGameH * mult);
-        out = {RoundToEven(static_cast<float>(h) * aspect), h};
+        return {RoundToEven(kGameH * aspect), 360};
+    }
+    return {640, RoundToEven(kGameW / aspect)};
+}
+
+inline Vec2Int ComputeGameSize(Vec2Int screen) {
+    const float aspect = TargetAspect(screen);
+    const float zoom = config::ZoomFactor();
+    Vec2Int out;
+    if (std::fabs(aspect - (4.0f / 3.0f)) < 0.01f) {
+        // Exact 4:3 pairs: 640x480 (75%), 576x432 (83%), 528x396 (91%), 480x360 (100%), 432x324 (111%), 384x288 (125%)
+        const int unit = std::max(16, static_cast<int>(std::lround((kGameH / zoom) / 6.0f)));
+        out = {unit * 8, unit * 6};
     } else {
-        const int w = RoundToEven(kGameW * mult);
-        out = {w, RoundToEven(static_cast<float>(w) / aspect)};
+        const int h = RoundToEven(kGameH / zoom);
+        out = {RoundToEven(static_cast<float>(h) * aspect), h};
     }
     g_lastFittedW.store(out.x, std::memory_order_relaxed);
     g_lastFittedH.store(out.y, std::memory_order_relaxed);
     return out;
-}
-
-inline Vec2 VisibleLayouts(Vec2Int screen) {
-    if (!screen.IsValid()) return {1.0f, 1.0f};
-    const float aspect = TargetAspect(screen);
-    if (aspect >= kGameAspect) {
-        return {(kGameH * aspect) / kGameW, 1.0f};
-    }
-    return {1.0f, (kGameW / aspect) / kGameH};
 }
 
 template <typename Fn>
@@ -344,18 +343,6 @@ bool HookFn(void* target, Fn replacement, Fn* origOut, const char* name) {
     return true;
 }
 
-// Tracked per-camera ortho size
-struct OrthoState {
-    float base = 0.0f;
-    float scale = 1.0f;
-    float applied = 0.0f;
-};
-struct PpcState {
-    Vec2Int base{0, 0};
-    Vec2Int applied{0, 0};
-};
-std::unordered_map<void*, OrthoState> g_orthoStates;
-std::unordered_map<void*, PpcState> g_ppcStates;
 uint32_t g_appliedGenMobile = 0;
 uint32_t g_appliedGenRes = 0;
 uint32_t g_appliedGenFps = 0xFFFFFFFFu;
@@ -381,57 +368,24 @@ void ApplyUrpSettingsIfNeeded() {
     if (!IsUnityObjectAlive(rp) || !il2cpp::IsInstanceOf(rp, g_clsUrpAsset)) return;
 
     g_appliedGenUrp = gen;
-    const float scale = config::ResScaleValue();
     if (fnUrpSetRenderScale) {
-        fnUrpSetRenderScale(rp, scale, nullptr);
+        fnUrpSetRenderScale(rp, 1.0f, nullptr);
     }
 
     const int upMode = config::g.upscalerMode.load(std::memory_order_relaxed);
-    int upscaleMethod = 0; // Point
-    int msaa = 1;          // Disabled
+    int upscaleMethod = 2; // PixelAA (default)
     switch (upMode) {
-        case 1: upscaleMethod = 2; msaa = 2; break; // FXAA -> PixelAA + MSAA 2x
-        case 2: upscaleMethod = 0; msaa = 1; break; // AMD CAS -> Point + crisp overlay
-        case 3: upscaleMethod = 2; msaa = 1; break; // AMD FSR 1.0 -> PixelAA
-        case 4: upscaleMethod = 2; msaa = 2; break; // FXAA + FSR 1.0 -> PixelAA + MSAA 2x
-        default: upscaleMethod = 0; msaa = 1; break;
+        case 1: upscaleMethod = 0; break; // Point
+        case 2: upscaleMethod = 1; break; // Bilinear
+        default: upscaleMethod = 2; break; // PixelAA
     }
     if (fnUrpSetUpscaleMethod) {
         fnUrpSetUpscaleMethod(rp, upscaleMethod, nullptr);
     }
     if (fnUrpSetMsaa) {
-        fnUrpSetMsaa(rp, msaa, nullptr);
+        fnUrpSetMsaa(rp, 1, nullptr);
     }
-    LOGI("Applied URP settings: scale=%.2f upscale=%d msaa=%d (mode=%d)", scale, upscaleMethod, msaa, upMode);
-}
-
-void ScaleCameraOrtho(void* cam, float scale) {
-    if (!IsUnityObjectAlive(cam) || !fnCameraIsOrtho || !fnCameraGetOrthoSize || !origCameraSetOrthoSize) return;
-    if (!fnCameraIsOrtho(cam)) return;
-    std::lock_guard<std::mutex> lock(g_stateMutex);
-    OrthoState& st = g_orthoStates[cam];
-    const float current = fnCameraGetOrthoSize(cam);
-    if (st.base == 0.0f || std::fabs(current - st.applied) > 0.0005f) {
-        st.base = current;
-    }
-    st.scale = scale;
-    st.applied = st.base * scale;
-    if (std::fabs(st.applied - current) > 0.0005f) {
-        origCameraSetOrthoSize(cam, st.applied);
-    }
-}
-
-void HookCameraSetOrthoSize(void* cam, float value) {
-    if (cam) {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
-        auto it = g_orthoStates.find(cam);
-        if (it != g_orthoStates.end()) {
-            it->second.base = value;
-            it->second.applied = value * it->second.scale;
-            value = it->second.applied;
-        }
-    }
-    origCameraSetOrthoSize(cam, value);
+    LOGI("Applied URP settings: scale=1.00 upscale=%d msaa=1 (mode=%d)", upscaleMethod, upMode);
 }
 
 void HookScreenGetSafeAreaInjected(Rect* out) {
@@ -448,9 +402,27 @@ void HookScreenGetSafeAreaInjected(Rect* out) {
 Vec2Int HookCalcFittedRes(Vec2Int refRes, Vec2 maxAR, Vec2 minAR, const void* method) {
     const Vec2Int sc = CurrentScreen();
     if (sc.IsValid()) {
-        return ComputeFittedSize(sc);
+        return ComputeUiSize(sc);
     }
     return origCalcFittedRes(refRes, maxAR, minAR, method);
+}
+
+void HookGameSetResolution(void* self, Vec2Int res, const void* method) {
+    if (self && g_hasGameResPpc) {
+        void* ppc = FieldAt<void*>(self, g_offGameResPpc);
+        if (ppc) {
+            g_gamePpc.store(ppc, std::memory_order_relaxed);
+        }
+    }
+    const Vec2Int sc = CurrentScreen();
+    Vec2Int gameRes = sc.IsValid() ? ComputeGameSize(sc) : res;
+    if (self && g_hasGameResPpc && g_hasPpcStretch) {
+        void* ppc = FieldAt<void*>(self, g_offGameResPpc);
+        if (IsUnityObjectAlive(ppc)) {
+            FieldAt<uint8_t>(ppc, g_offPpcStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
+        }
+    }
+    origGameSetResolution(self, gameRes, method);
 }
 
 void InstallRemainingHooksOnMainThread();
@@ -493,34 +465,19 @@ void HookResCtrlProcess(void* self, const void* method) {
 
 void FitPixelPerfectCamera(void* ppc) {
     if (!ppc || !g_hasPpcFields) return;
+    void* gamePpc = g_gamePpc.load(std::memory_order_relaxed);
+    if (gamePpc != nullptr && ppc != gamePpc) return;
     const Vec2Int sc = CurrentScreen();
     if (!sc.IsValid()) return;
-    const Vec2Int fitted = ComputeFittedSize(sc);
+    const Vec2Int fitted = ComputeGameSize(sc);
     int32_t& refX = FieldAt<int32_t>(ppc, g_offPpcRefX);
     int32_t& refY = FieldAt<int32_t>(ppc, g_offPpcRefY);
-    Vec2Int cur{refX, refY};
-
-    {
-        std::lock_guard<std::mutex> lock(g_stateMutex);
-        PpcState& st = g_ppcStates[ppc];
-        if (!(cur == st.applied)) {
-            st.base = cur;
-        }
-        if (st.base.IsValid()) {
-            st.applied = fitted;
-        }
-    }
-
     if (refX != fitted.x || refY != fitted.y) {
         refX = fitted.x;
         refY = fitted.y;
     }
-
-    if (g_offPpcCam) {
-        void* cam = FieldAt<void*>(ppc, g_offPpcCam);
-        if (IsUnityObjectAlive(cam)) {
-            ScaleCameraOrtho(cam, static_cast<float>(fitted.y) / kGameH);
-        }
+    if (g_hasPpcStretch) {
+        FieldAt<uint8_t>(ppc, g_offPpcStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
     }
 }
 
@@ -553,34 +510,12 @@ void HookUiApplyLetterbox(void* self, Vec2Int res, const void* method) {
     const Vec2Int sc = CurrentScreen();
     if (mode == 0 || (sc.IsValid() && std::fabs((static_cast<float>(sc.x) / sc.y) - TargetAspect(sc)) < 0.02f)) {
         if (sc.IsValid()) {
-            const Vec2Int fitted = ComputeFittedSize(sc);
-            origUiApplyLetterbox(self, fitted, method);
+            const Vec2Int uiRes = ComputeUiSize(sc);
+            origUiApplyLetterbox(self, uiRes, method);
             return;
         }
     }
     origUiApplyLetterbox(self, res, method);
-}
-
-Rect HookGraphicGetPixelAdjustedRect(void* self, const void* method) {
-    Rect r = origGraphicGetPixelAdjustedRect(self, method);
-    if (!self || !g_clsImage || !fnObjectGetName) return r;
-    constexpr float kTol = 1.0f;
-    if (r.width <= kGameW - kTol || r.height <= kGameH - kTol) return r;
-    if (!il2cpp::IsInstanceOf(self, g_clsImage)) return r;
-
-    void* sprite = FieldAt<void*>(self, g_offImageSprite);
-    if (sprite) {
-        if (!IsUnityObjectAlive(sprite)) return r;
-        const std::string name = il2cpp::StringToUtf8(fnObjectGetName(sprite));
-        if (name != kPlainColorSprite) return r;
-    }
-
-    const Vec2Int sc = CurrentScreen();
-    if (!sc.IsValid()) return r;
-    const Vec2 layouts = VisibleLayouts(sc);
-    const float side = kGameW * (layouts.x - 1.0f) * 0.5f;
-    const float top = kGameH * (layouts.y - 1.0f) * 0.5f;
-    return {r.x - side, r.y - top, r.width + 2.0f * side, r.height + 2.0f * top};
 }
 
 void HookViewPlayIn(void* self, const void* method) {
@@ -677,12 +612,8 @@ void ResolveUnityIcalls() {
     fnScreenGetWidth = reinterpret_cast<decltype(fnScreenGetWidth)>(icall("UnityEngine.Screen::get_width"));
     fnScreenGetHeight = reinterpret_cast<decltype(fnScreenGetHeight)>(icall("UnityEngine.Screen::get_height"));
     fnScreenGetSafeAreaInjected = reinterpret_cast<decltype(fnScreenGetSafeAreaInjected)>(icall("UnityEngine.Screen::get_safeArea_Injected"));
-    fnCameraIsOrtho = reinterpret_cast<decltype(fnCameraIsOrtho)>(icall("UnityEngine.Camera::get_orthographic"));
-    fnCameraGetOrthoSize = reinterpret_cast<decltype(fnCameraGetOrthoSize)>(icall("UnityEngine.Camera::get_orthographicSize"));
-    fnCameraSetOrthoSize = reinterpret_cast<decltype(fnCameraSetOrthoSize)>(icall("UnityEngine.Camera::set_orthographicSize"));
     fnAppGetTargetFps = reinterpret_cast<decltype(fnAppGetTargetFps)>(icall("UnityEngine.Application::get_targetFrameRate"));
     fnAppSetTargetFps = reinterpret_cast<decltype(fnAppSetTargetFps)>(icall("UnityEngine.Application::set_targetFrameRate"));
-    fnObjectGetName = reinterpret_cast<decltype(fnObjectGetName)>(icall("UnityEngine.Object::GetName"));
     fnComponentGetTransform = reinterpret_cast<decltype(fnComponentGetTransform)>(icall("UnityEngine.Component::get_transform"));
     fnTransformSetLocalScaleInjected = reinterpret_cast<decltype(fnTransformSetLocalScaleInjected)>(icall("UnityEngine.Transform::set_localScale_Injected"));
     fnRectTransformGetRectInjected = reinterpret_cast<decltype(fnRectTransformGetRectInjected)>(icall("UnityEngine.RectTransform::get_rect_Injected"));
@@ -694,7 +625,6 @@ void InstallRemainingHooksOnMainThread() {
     LOGI("Installing Mardestrella remaining hooks on UnityMain...");
 
     // Unity icall hooks (NOTE: Application::set_targetFrameRate is a 4-byte tail-call thunk and is NOT hooked!)
-    HookFn(reinterpret_cast<void*>(fnCameraSetOrthoSize), HookCameraSetOrthoSize, &origCameraSetOrthoSize, "Camera.set_orthographicSize");
     HookFn(reinterpret_cast<void*>(fnScreenGetSafeAreaInjected), HookScreenGetSafeAreaInjected, &origScreenGetSafeAreaInjected, "Screen.get_safeArea_Injected");
 
     // 1. MobileResolutionManager.CalculateAspectFittedResolution (get_minAspect/get_maxAspect are 12-byte methods; fields are written directly)
@@ -710,12 +640,18 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "Process", 0), HookResCtrlProcess, &origResCtrlProcess, "ResolutionController.Process");
     }
 
+    // 2b. GameResolutionController (decouples world camera zoom from UI resolution)
+    if (auto* cls = il2cpp::FindClass("", "GameResolutionController")) {
+        g_hasGameResPpc = il2cpp::FindFieldOffset(cls, "pixelPerfectCamera", g_offGameResPpc);
+        HookFn(il2cpp::FindMethodPtr(cls, "SetResolution", 1), HookGameSetResolution, &origGameSetResolution, "GameResolutionController.SetResolution");
+    }
+
     // 3. PixelPerfectCamera
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "PixelPerfectCamera")) {
         bool okX = il2cpp::FindFieldOffset(cls, "m_RefResolutionX", g_offPpcRefX);
         bool okY = il2cpp::FindFieldOffset(cls, "m_RefResolutionY", g_offPpcRefY);
-        bool okC = il2cpp::FindFieldOffset(cls, "m_Camera", g_offPpcCam);
-        g_hasPpcFields = okX && okY && okC;
+        g_hasPpcStretch = il2cpp::FindFieldOffset(cls, "m_StretchFill", g_offPpcStretch);
+        g_hasPpcFields = okX && okY;
         HookFn(il2cpp::FindMethodPtr(cls, "get_offscreenRTSize", 0), HookPpcOffscreenRTSize, &origPpcOffscreenRTSize, "PixelPerfectCamera.get_offscreenRTSize");
         HookFn(il2cpp::FindMethodPtr(cls, "UpdateCameraProperties", 0), HookPpcUpdateCamera, &origPpcUpdateCamera, "PixelPerfectCamera.UpdateCameraProperties");
     }
@@ -730,15 +666,9 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookCamResDoThing, &origCamResDoThing, "CameraResolutionController.DoThing");
     }
 
-    // 5. UIResolutionController & Graphic fullscreen fade expansion
+    // 5. UIResolutionController (Android already scales CanvasScaler/fixedSizeCanvasLayers; no Graphic.GetPixelAdjustedRect double-stretch!)
     if (auto* cls = il2cpp::FindClass("", "UIResolutionController")) {
         HookFn(il2cpp::FindMethodPtr(cls, "ApplyLetterboxing", 1), HookUiApplyLetterbox, &origUiApplyLetterbox, "UIResolutionController.ApplyLetterboxing");
-    }
-    g_clsImage = il2cpp::FindClass("UnityEngine.UI", "Image");
-    if (g_clsImage && il2cpp::FindFieldOffset(g_clsImage, "m_Sprite", g_offImageSprite)) {
-        if (auto* cls = il2cpp::FindClass("UnityEngine.UI", "Graphic")) {
-            HookFn(il2cpp::FindMethodPtr(cls, "GetPixelAdjustedRect", 0), HookGraphicGetPixelAdjustedRect, &origGraphicGetPixelAdjustedRect, "Graphic.GetPixelAdjustedRect");
-        }
     }
 
     // 6. Cutscene bars
@@ -867,7 +797,7 @@ void* InitThread(void*) {
     // Resolve icalls (retry briefly while Unity finishes registering internal calls)
     for (int i = 0; i < 200; ++i) {
         ResolveUnityIcalls();
-        if (fnScreenGetWidth && fnScreenGetHeight && fnCameraSetOrthoSize && fnAppSetTargetFps) break;
+        if (fnScreenGetWidth && fnScreenGetHeight && fnAppSetTargetFps) break;
         usleep(50000);
     }
 

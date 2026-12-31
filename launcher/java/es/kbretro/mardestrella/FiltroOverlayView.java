@@ -5,50 +5,28 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.view.View;
 
-/** Overlay no interactivo para filtros visuales y shaders tipo País Coronario sobre UnityPlayer. */
+/** Overlay no interactivo con filtros pixel-art adaptados a la resolución real de Sea of Stars. */
 final class FiltroOverlayView extends View {
-    private static final int[][] BAYER_4X4 = {
-            {  0,  8,  2, 10 },
-            { 12,  4, 14,  6 },
-            {  3, 11,  1,  9 },
-            { 15,  7, 13,  5 }
-    };
-
     private int filterMode = 0;
-    private boolean crtEnabled = false;
-    private boolean ditherEnabled = false;
-    private int upscalerMode = 0;
-    private int sharpness = 1;
+    private int intensity = 1; // 0=Suave, 1=Media, 2=Alta
+    private int refGameH = 360;
 
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint patternPaint = new Paint();
     private final Paint vigPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fringePaint = new Paint();
 
-    private BitmapShader scanlineShader;
-    private BitmapShader scanlineFineShader;
-    private BitmapShader crtGrilleShader;
-    private BitmapShader bayerShader;
-    private BitmapShader grainShader;
+    private int cachedPitch = -1;
+    private BitmapShader pvmScanShader;
+    private BitmapShader trinitronGrilleShader;
+    private BitmapShader lcdGridShader;
+    private BitmapShader cleanScanShader;
 
     private int lastW = -1, lastH = -1, lastVigKey = -1;
     private RadialGradient cachedVig;
-    private LinearGradient vhsLeftFringe, vhsRightFringe;
-    private boolean vhsAnimating = false;
-    private final Runnable vhsTick = new Runnable() {
-        @Override public void run() {
-            if (vhsAnimating && getVisibility() == VISIBLE) {
-                invalidate();
-                postDelayed(this, 62L); // ~16 Hz
-            }
-        }
-    };
 
     FiltroOverlayView(Context c) {
         super(c);
@@ -59,62 +37,83 @@ final class FiltroOverlayView extends View {
         setVisibility(GONE);
     }
 
-    private void ensureShaders() {
-        if (scanlineShader == null) {
-            Bitmap b = Bitmap.createBitmap(1, 4, Bitmap.Config.ARGB_8888);
-            b.setPixel(0, 0, Color.argb(0, 0, 0, 0));
-            b.setPixel(0, 1, Color.argb(0, 0, 0, 0));
-            b.setPixel(0, 2, Color.argb(92, 0, 0, 0));
-            b.setPixel(0, 3, Color.argb(128, 0, 0, 0));
-            scanlineShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+    private int computePitch(int viewH) {
+        return Math.max(2, Math.min(6, Math.round((float) viewH / Math.max(240, refGameH))));
+    }
+
+    private float intensityMult() {
+        switch (intensity) {
+            case 0: return 0.65f;
+            case 2: return 1.40f;
+            default: return 1.0f;
         }
-        if (scanlineFineShader == null) {
-            Bitmap b = Bitmap.createBitmap(1, 2, Bitmap.Config.ARGB_8888);
-            b.setPixel(0, 0, Color.argb(0, 0, 0, 0));
-            b.setPixel(0, 1, Color.argb(82, 0, 0, 0));
-            scanlineFineShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+    }
+
+    private static int clampAlpha(float base, float mult) {
+        return Math.max(0, Math.min(255, Math.round(base * mult)));
+    }
+
+    private void ensureShaders(int pitch) {
+        if (cachedPitch == pitch
+                && pvmScanShader != null
+                && trinitronGrilleShader != null
+                && lcdGridShader != null
+                && cleanScanShader != null) {
+            return;
         }
-        if (crtGrilleShader == null) {
-            Bitmap b = Bitmap.createBitmap(3, 3, Bitmap.Config.ARGB_8888);
-            for (int y = 0; y < 3; y++) {
-                int scan = (y == 2) ? 78 : 22;
-                b.setPixel(0, y, Color.argb(scan, 255, 64, 64));
-                b.setPixel(1, y, Color.argb(scan, 64, 255, 64));
-                b.setPixel(2, y, Color.argb(scan, 64, 128, 255));
+        cachedPitch = pitch;
+
+        // 1. CRT PVM (Suave): scanline limpia y sutil en la última fila para conservar el brillo
+        {
+            Bitmap b = Bitmap.createBitmap(1, pitch, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < pitch; y++) {
+                int a = 0;
+                if (y == pitch - 1) a = 58;
+                else if (pitch >= 4 && y == pitch - 2) a = 20;
+                b.setPixel(0, y, Color.argb(a, 0, 0, 0));
             }
-            crtGrilleShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            pvmScanShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         }
-        if (bayerShader == null) {
-            Bitmap b = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
-            for (int y = 0; y < 4; y++) {
-                for (int x = 0; x < 4; x++) {
-                    int v = BAYER_4X4[y][x];
-                    int col = (v < 8)
-                            ? Color.argb((8 - v) * 5, 0, 0, 0)
-                            : Color.argb((v - 7) * 3, 255, 255, 255);
-                    int px = x * 2, py = y * 2;
-                    b.setPixel(px, py, col);
-                    b.setPixel(px + 1, py, col);
-                    b.setPixel(px, py + 1, col);
-                    b.setPixel(px + 1, py + 1, col);
+
+        // 2. CRT Trinitron: rejilla aperture grille suave RGB + scanline equilibrada
+        {
+            Bitmap b = Bitmap.createBitmap(3, pitch, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < pitch; y++) {
+                if (y == pitch - 1) {
+                    b.setPixel(0, y, Color.argb(52, 16, 4, 4));
+                    b.setPixel(1, y, Color.argb(52, 4, 16, 4));
+                    b.setPixel(2, y, Color.argb(52, 4, 8, 18));
+                } else {
+                    b.setPixel(0, y, Color.argb(18, 255, 110, 110));
+                    b.setPixel(1, y, Color.argb(18, 110, 255, 120));
+                    b.setPixel(2, y, Color.argb(18, 110, 160, 255));
                 }
             }
-            bayerShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            trinitronGrilleShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         }
-        if (grainShader == null) {
-            int sz = 64;
-            Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
-            int seed = 0x13579BDF;
-            for (int y = 0; y < sz; y++) {
-                for (int x = 0; x < sz; x++) {
-                    seed = seed * 1664525 + 1013904223;
-                    int lum = (seed >>> 24) & 0xFF;
-                    int alpha = (lum > 180) ? 30 : (lum < 70 ? 28 : 0);
-                    int c = (lum > 128) ? Color.argb(alpha, 255, 255, 255) : Color.argb(alpha, 0, 0, 0);
-                    b.setPixel(x, y, c);
+
+        // 3. LCD Portátil: divisores ultrafinos de 1px bloqueados exactamente al tamaño del píxel del juego
+        {
+            Bitmap b = Bitmap.createBitmap(pitch, pitch, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < pitch; y++) {
+                for (int x = 0; x < pitch; x++) {
+                    boolean bx = (x == pitch - 1);
+                    boolean by = (y == pitch - 1);
+                    int a = (bx && by) ? 44 : ((bx || by) ? 32 : 0);
+                    b.setPixel(x, y, Color.argb(a, 10, 14, 20));
                 }
             }
-            grainShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            lcdGridShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        }
+
+        // 4. Scanlines Limpias: líneas horizontales nítidas sin tinte ni viñeta
+        {
+            Bitmap b = Bitmap.createBitmap(1, pitch, Bitmap.Config.ARGB_8888);
+            for (int y = 0; y < pitch; y++) {
+                int a = (y == pitch - 1) ? 72 : 0;
+                b.setPixel(0, y, Color.argb(a, 0, 0, 0));
+            }
+            cleanScanShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         }
     }
 
@@ -135,165 +134,84 @@ final class FiltroOverlayView extends View {
                     new int[] { Color.argb(0, rC, gC, bC), Color.argb(0, rC, gC, bC), Color.argb(edgeAlpha, rC, gC, bC) },
                     new float[] { 0f, innerStop, 1f },
                     Shader.TileMode.CLAMP);
-            vhsLeftFringe = new LinearGradient(0f, 0f, Math.max(8f, w * 0.045f), 0f,
-                    Color.argb(72, 255, 42, 72), Color.argb(0, 255, 42, 72), Shader.TileMode.CLAMP);
-            vhsRightFringe = new LinearGradient(w, 0f, Math.max(0f, w * 0.955f), 0f,
-                    Color.argb(72, 48, 224, 255), Color.argb(0, 48, 224, 255), Shader.TileMode.CLAMP);
         }
         vigPaint.setShader(cachedVig);
     }
 
     void aplicar(Context c) {
         filterMode = Ajustes.visualFilter(c);
-        crtEnabled = Ajustes.crtEnabled(c);
-        ditherEnabled = Ajustes.ditherEnabled(c);
-        upscalerMode = Ajustes.upscalerMode(c);
-        sharpness = Ajustes.sharpness(c);
+        intensity = Ajustes.sharpness(c);
+        refGameH = Ajustes.gameRefHeight(c);
 
-        boolean active = (filterMode != 0) || crtEnabled || ditherEnabled;
-        removeCallbacks(vhsTick);
-        vhsAnimating = active && (filterMode == 3);
-        if (!active) {
+        if (filterMode <= 0) {
             setVisibility(GONE);
             return;
         }
-        ensureShaders();
         setVisibility(VISIBLE);
         invalidate();
-        if (vhsAnimating) {
-            postDelayed(vhsTick, 62L);
-        }
     }
 
     void detener() {
-        vhsAnimating = false;
-        removeCallbacks(vhsTick);
+        // Sin animaciones periódicas activas
     }
 
     @Override protected void onDraw(Canvas canvas) {
         int w = getWidth();
         int h = getHeight();
-        if (w <= 0 || h <= 0) return;
+        if (w <= 0 || h <= 0 || filterMode <= 0) return;
 
-        ensureShaders();
-        // Leve modulación de intensidad según el nivel de nitidez / reescalado
-        float sharpBoost = 0.85f + 0.12f * sharpness;
+        int pitch = computePitch(h);
+        ensureShaders(pitch);
+        float mult = intensityMult();
 
         switch (filterMode) {
-            case 1: // PSX Retro (Dither)
-                canvas.drawColor(Color.argb(24, 26, 22, 42));
-                patternPaint.setShader(bayerShader);
-                patternPaint.setAlpha(Math.min(255, Math.round(210 * sharpBoost)));
+            case 1: // CRT PVM (Suave)
+                canvas.drawColor(Color.argb(clampAlpha(8f, mult), 255, 250, 240));
+                patternPaint.setShader(pvmScanShader);
+                patternPaint.setAlpha(clampAlpha(185f, mult));
                 canvas.drawRect(0, 0, w, h, patternPaint);
-                ensureVignette(w, h, 96, Color.rgb(8, 6, 18), 0.56f);
+                ensureVignette(w, h, clampAlpha(64f, mult), Color.rgb(6, 8, 16), 0.58f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
             case 2: // CRT Trinitron
-                canvas.drawColor(Color.argb(14, 255, 224, 186));
-                patternPaint.setShader(crtGrilleShader);
-                patternPaint.setAlpha(Math.min(255, Math.round(145 * sharpBoost)));
+                patternPaint.setShader(trinitronGrilleShader);
+                patternPaint.setAlpha(clampAlpha(195f, mult));
                 canvas.drawRect(0, 0, w, h, patternPaint);
-                patternPaint.setShader(scanlineShader);
-                patternPaint.setAlpha(155);
+                patternPaint.setShader(pvmScanShader);
+                patternPaint.setAlpha(clampAlpha(120f, mult));
                 canvas.drawRect(0, 0, w, h, patternPaint);
-                ensureVignette(w, h, 148, Color.BLACK, 0.52f);
+                ensureVignette(w, h, clampAlpha(88f, mult), Color.rgb(4, 6, 12), 0.54f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
-            case 3: { // VHS Terror 1990
-                canvas.drawColor(Color.argb(30, 58, 42, 68));
-                patternPaint.setShader(scanlineFineShader);
-                patternPaint.setAlpha(125);
-                canvas.drawRect(0, 0, w, h, patternPaint);
-                patternPaint.setShader(grainShader);
-                patternPaint.setAlpha(95);
-                canvas.drawRect(0, 0, w, h, patternPaint);
-
-                ensureVignette(w, h, 138, Color.rgb(12, 8, 16), 0.48f);
-                fringePaint.setShader(vhsLeftFringe);
-                canvas.drawRect(0, 0, w * 0.06f, h, fringePaint);
-                fringePaint.setShader(vhsRightFringe);
-                canvas.drawRect(w * 0.94f, 0, w, h, fringePaint);
-
-                // Banda sutil de tracking VHS
-                long t = System.nanoTime() / 1_000_000L;
-                float bandY = ((t * 0.09f) % (h + 40)) - 20;
-                paint.setShader(null);
-                paint.setColor(Color.argb(26, 255, 255, 255));
-                canvas.drawRect(0, bandY, w, bandY + 6f, paint);
-                paint.setColor(Color.argb(34, 0, 0, 0));
-                canvas.drawRect(0, bandY + 6f, w, bandY + 9f, paint);
-
-                canvas.drawRect(0, 0, w, h, vigPaint);
-                break;
-            }
-
-            case 4: // Cine Survival
-                canvas.drawColor(Color.argb(22, 46, 30, 14));
-                ensureVignette(w, h, 152, Color.rgb(10, 12, 18), 0.46f);
-                canvas.drawRect(0, 0, w, h, vigPaint);
-                patternPaint.setShader(grainShader);
-                patternPaint.setAlpha(58);
+            case 3: // LCD Portátil
+                canvas.drawColor(Color.argb(clampAlpha(10f, mult), 245, 250, 232));
+                patternPaint.setShader(lcdGridShader);
+                patternPaint.setAlpha(clampAlpha(200f, mult));
                 canvas.drawRect(0, 0, w, h, patternPaint);
                 break;
 
-            case 5: // Noir (B/N)
-                canvas.drawColor(Color.argb(72, 24, 26, 30));
-                patternPaint.setShader(grainShader);
-                patternPaint.setAlpha(110);
+            case 4: // Scanlines Limpias
+                patternPaint.setShader(cleanScanShader);
+                patternPaint.setAlpha(clampAlpha(200f, mult));
                 canvas.drawRect(0, 0, w, h, patternPaint);
-                ensureVignette(w, h, 168, Color.BLACK, 0.42f);
+                break;
+
+            case 5: // Solsticio Cálido
+                canvas.drawColor(Color.argb(clampAlpha(18f, mult), 255, 206, 118));
+                ensureVignette(w, h, clampAlpha(54f, mult), Color.rgb(42, 22, 48), 0.60f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
-            case 6: // Visión Nocturna
-                canvas.drawColor(Color.argb(68, 20, 210, 85));
-                patternPaint.setShader(scanlineFineShader);
-                patternPaint.setAlpha(135);
-                canvas.drawRect(0, 0, w, h, patternPaint);
-                ensureVignette(w, h, 178, Color.rgb(2, 26, 8), 0.44f);
+            case 6: // Noche Lunar
+                canvas.drawColor(Color.argb(clampAlpha(20f, mult), 86, 168, 255));
+                ensureVignette(w, h, clampAlpha(72f, mult), Color.rgb(8, 16, 40), 0.56f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
-                break;
-
-            case 7: // Colores Vivos
-                canvas.drawColor(Color.argb(18, 255, 214, 124));
-                ensureVignette(w, h, 56, Color.rgb(24, 10, 38), 0.68f);
-                canvas.drawRect(0, 0, w, h, vigPaint);
-                break;
-
-            case 8: // Líneas de escaneo
-                patternPaint.setShader(scanlineShader);
-                patternPaint.setAlpha(Math.min(255, Math.round(168 * sharpBoost)));
-                canvas.drawRect(0, 0, w, h, patternPaint);
                 break;
 
             default:
                 break;
-        }
-
-        // Toggle independiente: Filtro CRT (si no se eligió ya CRT Trinitron)
-        if (crtEnabled && filterMode != 2) {
-            patternPaint.setShader(crtGrilleShader);
-            patternPaint.setAlpha(110);
-            canvas.drawRect(0, 0, w, h, patternPaint);
-            patternPaint.setShader(scanlineShader);
-            patternPaint.setAlpha(135);
-            canvas.drawRect(0, 0, w, h, patternPaint);
-            ensureVignette(w, h, 126, Color.BLACK, 0.54f);
-            canvas.drawRect(0, 0, w, h, vigPaint);
-        }
-
-        // Toggle independiente: Dithering PSX (si no se eligió ya PSX Retro)
-        if (ditherEnabled && filterMode != 1) {
-            patternPaint.setShader(bayerShader);
-            patternPaint.setAlpha(165);
-            canvas.drawRect(0, 0, w, h, patternPaint);
-        }
-
-        // Sutil énfasis para modo AMD CAS si solo está activo con un filtro
-        if (upscalerMode == 2 && filterMode == 0 && (crtEnabled || ditherEnabled)) {
-            patternPaint.setShader(null);
         }
     }
 }

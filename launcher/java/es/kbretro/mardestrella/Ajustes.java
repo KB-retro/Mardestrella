@@ -12,14 +12,14 @@ import java.nio.charset.StandardCharsets;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.4";
+    static final String VERSION = "1.0.5";
 
     // Claves
     private static final String K_ASPECT        = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2
-    private static final String K_FOV_IDX       = "fov_idx";            // 0..6 -> 1.00..2.00
+    private static final String K_FOV_IDX       = "fov_idx";            // 0..5 -> 75..125% (default 3 = 100%)
     private static final String K_HIDE_BARS     = "hide_cutscene_bars";
     private static final String K_IGNORE_SAFE   = "ignore_safe_area";
-    private static final String K_STRETCH       = "pixel_stretch";
+    private static final String K_STRETCH       = "pixel_stretch";      // true = llenar pantalla (default)
     private static final String K_FPS           = "target_fps";         // 30 / 60 / 120
     private static final String K_TOUCH         = "touch_mode";         // 0=Auto, 1=Siempre, 2=Desactivados
     private static final String K_PAD_LAYOUT    = "pad_layout";         // 0=Xbox, 1=Nintendo
@@ -32,52 +32,46 @@ final class Ajustes {
     private static final String K_SAFE_MODE     = "safe_mode";
     private static final String K_LAST_VERSION  = "last_version";
 
-    // Filtros gráficos y shaders (opciones de País Coronario / Crow Country)
-    private static final String K_VISUAL_FILTER = "visual_filter";      // 0..8
+    // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
+    private static final String K_VISUAL_FILTER = "visual_filter";      // 0..6
     private static final String K_CRT           = "crt_enabled";
     private static final String K_DITHER        = "dither_enabled";
-    private static final String K_UPSCALER      = "upscaler_mode";      // 0..4
-    private static final String K_SHARPNESS     = "sharpness";          // 0..3
-    private static final String K_RES_SCALE     = "res_scale";          // 0..4
+    private static final String K_UPSCALER      = "upscaler_mode";      // 0=PixelAA, 1=Point, 2=Bilinear
+    private static final String K_SHARPNESS     = "sharpness";          // 0=Suave, 1=Media, 2=Alta (intensidad filtro)
+    private static final String K_RES_SCALE     = "res_scale";          // kept for JNI signature stability
 
-    static final int[] FOV_X100_VALS = { 100, 110, 120, 135, 150, 175, 200 };
-    static final String[] FOV_LABELS = { "1.0x", "1.10x", "1.20x", "1.35x", "1.50x", "1.75x", "2.0x" };
+    static final int[] FOV_X100_VALS = { 75, 83, 91, 100, 111, 125 };
+    static final String[] FOV_LABELS_ES = {
+            "75% (Amplio 480p)",
+            "83% (Semi-amplio)",
+            "91% (Equilibrado)",
+            "100% (Nativo 360p)",
+            "111% (Cercano)",
+            "125% (Muy cercano)"
+    };
     static final int[] FPS_VALS = { 30, 60, 120 };
     static final String[] PAD_LAYOUT_ES = { "Xbox (A abajo / B der.)", "Nintendo (A der. / B abajo)" };
 
     static final String[] FILTROS_ES = {
             "Original",
-            "PSX Retro (Dither)",
+            "CRT PVM (Suave)",
             "CRT Trinitron",
-            "VHS Terror 1990",
-            "Cine Survival",
-            "Noir (B/N)",
-            "Visión Nocturna",
-            "Colores Vivos",
-            "Líneas de escaneo"
+            "LCD Portátil",
+            "Scanlines Limpias",
+            "Solsticio Cálido",
+            "Noche Lunar"
     };
 
     static final String[] UPSCALER_ES = {
-            "Desactivado",
-            "FXAA",
-            "AMD CAS (Nitidez)",
-            "AMD FSR 1.0",
-            "FXAA + AMD FSR 1.0"
+            "Pixel-AA (Recomendado)",
+            "Píxel Puro (Point)",
+            "Suave (Bilineal)"
     };
 
-    static final String[] NITIDEZ_ES = {
+    static final String[] INTENSIDAD_ES = {
             "Suave",
             "Media",
-            "Alta",
-            "Máxima"
-    };
-
-    static final String[] RES_SCALE_ES = {
-            "0.5x (Rápido)",
-            "0.75x (Equilibrado)",
-            "1.0x (Nativa)",
-            "1.25x (Nítido)",
-            "1.5x (Ultra)"
+            "Alta"
     };
 
     private Ajustes() {}
@@ -188,6 +182,14 @@ final class Ajustes {
             prefs(c).edit()
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
+                    .putInt(K_FOV_IDX, 3)
+                    .putBoolean(K_STRETCH, true)
+                    .putInt(K_UPSCALER, 0)
+                    .putInt(K_VISUAL_FILTER, 0)
+                    .putInt(K_SHARPNESS, 1)
+                    .putBoolean(K_CRT, false)
+                    .putBoolean(K_DITHER, false)
+                    .putInt(K_RES_SCALE, 2)
                     .apply();
             limpiarUltimoError(c);
             limpiarTrace(c);
@@ -233,7 +235,7 @@ final class Ajustes {
     static int aspectMode(Context c) { return Math.max(0, Math.min(4, prefs(c).getInt(K_ASPECT, 0))); }
     static void setAspectMode(Context c, int v) { putInt(c, K_ASPECT, Math.max(0, Math.min(4, v))); }
 
-    static int fovIndex(Context c) { return Math.max(0, Math.min(FOV_X100_VALS.length - 1, prefs(c).getInt(K_FOV_IDX, 0))); }
+    static int fovIndex(Context c) { return Math.max(0, Math.min(FOV_X100_VALS.length - 1, prefs(c).getInt(K_FOV_IDX, 3))); }
     static int fovX100(Context c) { return FOV_X100_VALS[fovIndex(c)]; }
     static void setFovIndex(Context c, int v) { putInt(c, K_FOV_IDX, Math.max(0, Math.min(FOV_X100_VALS.length - 1, v))); }
 
@@ -243,7 +245,7 @@ final class Ajustes {
     static boolean ignoreSafeArea(Context c) { return prefs(c).getBoolean(K_IGNORE_SAFE, true); }
     static void setIgnoreSafeArea(Context c, boolean v) { putBool(c, K_IGNORE_SAFE, v); }
 
-    static boolean pixelStretch(Context c) { return prefs(c).getBoolean(K_STRETCH, false); }
+    static boolean pixelStretch(Context c) { return prefs(c).getBoolean(K_STRETCH, true); }
     static void setPixelStretch(Context c, boolean v) { putBool(c, K_STRETCH, v); }
 
     static int targetFps(Context c) {
@@ -323,11 +325,11 @@ final class Ajustes {
     static int upscalerMode(Context c) { return Math.max(0, Math.min(UPSCALER_ES.length - 1, prefs(c).getInt(K_UPSCALER, 0))); }
     static void setUpscalerMode(Context c, int v) { putInt(c, K_UPSCALER, Math.max(0, Math.min(UPSCALER_ES.length - 1, v))); }
 
-    static int sharpness(Context c) { return Math.max(0, Math.min(NITIDEZ_ES.length - 1, prefs(c).getInt(K_SHARPNESS, 1))); }
-    static void setSharpness(Context c, int v) { putInt(c, K_SHARPNESS, Math.max(0, Math.min(NITIDEZ_ES.length - 1, v))); }
+    static int sharpness(Context c) { return Math.max(0, Math.min(INTENSIDAD_ES.length - 1, prefs(c).getInt(K_SHARPNESS, 1))); }
+    static void setSharpness(Context c, int v) { putInt(c, K_SHARPNESS, Math.max(0, Math.min(INTENSIDAD_ES.length - 1, v))); }
 
-    static int resScale(Context c) { return Math.max(0, Math.min(RES_SCALE_ES.length - 1, prefs(c).getInt(K_RES_SCALE, 2))); }
-    static void setResScale(Context c, int v) { putInt(c, K_RES_SCALE, Math.max(0, Math.min(RES_SCALE_ES.length - 1, v))); }
+    static int resScale(Context c) { return 2; }
+    static void setResScale(Context c, int v) { putInt(c, K_RES_SCALE, 2); }
 
     // Restablecimiento por sección
     static void restablecerSistema(Context c) {
@@ -344,10 +346,10 @@ final class Ajustes {
     static void restablecerImagen(Context c) {
         prefs(c).edit()
                 .putInt(K_ASPECT, 0)
-                .putInt(K_FOV_IDX, 0)
+                .putInt(K_FOV_IDX, 3)
                 .putBoolean(K_HIDE_BARS, true)
                 .putBoolean(K_IGNORE_SAFE, true)
-                .putBoolean(K_STRETCH, false)
+                .putBoolean(K_STRETCH, true)
                 .putInt(K_FPS, 60)
                 .putInt(K_VISUAL_FILTER, 0)
                 .putBoolean(K_CRT, false)
@@ -374,27 +376,58 @@ final class Ajustes {
         restablecerControles(c);
     }
 
-    /** Calcula la resolución de referencia equivalente según el aspecto y FOV seleccionados. */
+    private static int roundToEven(float v) {
+        return Math.max(2, Math.round(v / 2f) * 2);
+    }
+
+    private static float targetAspect(Context c, int screenW, int screenH) {
+        switch (aspectMode(c)) {
+            case 1: return 4f / 3f;
+            case 2: return 16f / 9f;
+            case 3: return 16f / 10f;
+            case 4: return 3f / 2f;
+            default: return (screenH > 0) ? ((float) screenW / screenH) : (16f / 9f);
+        }
+    }
+
+    /** Altura vertical exacta del juego (coincide con ComputeGameSize en C++) para alinear filtros pixel-art. */
+    static int gameRefHeight(Context c) {
+        android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+        int sw = Math.max(dm.widthPixels, dm.heightPixels);
+        int sh = Math.min(dm.widthPixels, dm.heightPixels);
+        float aspect = targetAspect(c, sw, sh);
+        float zoom = fovX100(c) / 100f;
+        if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
+            int unit = Math.max(16, Math.round((360f / zoom) / 6f));
+            return unit * 6;
+        }
+        return roundToEven(360f / zoom);
+    }
+
+    /** Calcula las resoluciones de referencia independientes de juego y UI según aspecto y zoom. */
     static String resumenResolucion(Context c, int screenW, int screenH) {
-        float aspect;
-        int mode = aspectMode(c);
-        switch (mode) {
-            case 1: aspect = 4f / 3f; break;
-            case 2: aspect = 16f / 9f; break;
-            case 3: aspect = 16f / 10f; break;
-            case 4: aspect = 3f / 2f; break;
-            default: aspect = (screenH > 0) ? ((float) screenW / screenH) : (16f / 9f); break;
-        }
-        float mult = fovX100(c) / 100f;
-        float baseAR = 640f / 360f;
-        int rw, rh;
-        if (aspect >= baseAR) {
-            rh = Math.max(2, Math.round((360f * mult) / 2f) * 2);
-            rw = Math.max(2, Math.round((rh * aspect) / 2f) * 2);
+        float aspect = targetAspect(c, screenW, screenH);
+        float zoom = fovX100(c) / 100f;
+        int gw, gh;
+        if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
+            int unit = Math.max(16, Math.round((360f / zoom) / 6f));
+            gw = unit * 8;
+            gh = unit * 6;
         } else {
-            rw = Math.max(2, Math.round((640f * mult) / 2f) * 2);
-            rh = Math.max(2, Math.round((rw / aspect) / 2f) * 2);
+            gh = roundToEven(360f / zoom);
+            gw = roundToEven(gh * aspect);
         }
-        return screenW + "×" + screenH + " → Ref " + rw + "×" + rh;
+        int uw, uh;
+        if (Math.abs(aspect - (4f / 3f)) < 0.01f) {
+            uw = 640;
+            uh = 480;
+        } else if (aspect >= (640f / 360f)) {
+            uw = roundToEven(360f * aspect);
+            uh = 360;
+        } else {
+            uw = 640;
+            uh = roundToEven(640f / aspect);
+        }
+        return screenW + "×" + screenH + " → Juego " + gw + "×" + gh + " · UI " + uw + "×" + uh;
     }
 }
