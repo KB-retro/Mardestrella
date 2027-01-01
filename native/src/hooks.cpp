@@ -51,6 +51,8 @@ namespace {
 constexpr float kGameW = 640.0f;
 constexpr float kGameH = 360.0f;
 constexpr float kGameAspect = kGameW / kGameH;
+// El juego en móvil solo tiene 3 ranuras de guardado (índices 0..2).
+constexpr int kSaveSlotCount = 3;
 
 std::atomic<bool> g_threadStarted{false};
 std::atomic<bool> g_hooksInstalled{false};
@@ -1052,7 +1054,7 @@ void RefreshSlotsAndStatsCache() {
     std::ostringstream fileOut;
     bool pendingZoneCat = false;
     if (IsUnityObjectAlive(sm)) {
-        for (int i = 0; i <= 4; ++i) {
+        for (int i = 0; i <= kSaveSlotCount; ++i) {
             void* slot = nullptr;
             if (i == 0 && fnSaveMgrGetMostRecent) {
                 slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
@@ -1377,12 +1379,24 @@ void TriggerLoadSlot(int req, void* titleScreen) {
         }
     }
     if (IsUnityObjectAlive(sm) && fnTitleSeqContinueSaveFile) {
+        if (req > kSaveSlotCount) {
+            LOGW("QuickLoad req=%d fuera de rango (max %d)", req, kSaveSlotCount);
+            jni_bridge::ShowGameToast("Esa ranura no existe.");
+            return;
+        }
         void* slot = nullptr;
         if (req >= 1 && fnSaveMgrGetSlot) {
             slot = fnSaveMgrGetSlot(sm, req - 1, nullptr);
         }
-        if (!slot && fnSaveMgrGetMostRecent) {
+        // Solo la carga de "última partida" (req=0) usa la más reciente.
+        // Una ranura concreta vacía no debe cargar otra partida.
+        if (req == 0 && !slot && fnSaveMgrGetMostRecent) {
             slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
+        }
+        if (!slot && req >= 1) {
+            LOGI("QuickLoad req=%d: ranura vacía", req);
+            jni_bridge::ShowGameToast("Esta ranura está vacía.");
+            return;
         }
         if (slot) {
             if (fnSaveMgrLoadSlotSetLast) {
@@ -1571,15 +1585,23 @@ void ProcessSaveLoadRequests() {
             jni_bridge::ShowGameToast("No se puede guardar ahora (combate o cinemática).");
         } else {
             bool ok = false;
+            bool slotOutOfRange = false;
             if (saveReq < 0) {
                 if (fnSaveMgrAutoSave) ok = fnSaveMgrAutoSave(sm, nullptr) != 0;
                 if (!ok && fnSaveMgrSaveLoaded) ok = fnSaveMgrSaveLoaded(sm, nullptr) != 0;
+            } else if (saveReq >= kSaveSlotCount) {
+                slotOutOfRange = true;
+                LOGW("QuickSave req=%d fuera de rango (max %d)", saveReq, kSaveSlotCount);
             } else if (fnSaveMgrSaveToSlot) {
                 void* res = fnSaveMgrSaveToSlot(sm, saveReq, nullptr);
                 ok = (res != nullptr);
             }
             if (ok) RefreshSlotsAndStatsCache();
-            jni_bridge::ShowGameToast(ok ? "Partida guardada correctamente." : "No se pudo guardar en este momento.");
+            if (slotOutOfRange) {
+                jni_bridge::ShowGameToast("Esa ranura no existe.");
+            } else {
+                jni_bridge::ShowGameToast(ok ? "Partida guardada correctamente." : "No se pudo guardar en este momento.");
+            }
             LOGI("QuickSave req=%d ok=%d", saveReq, ok ? 1 : 0);
         }
     }
@@ -1602,6 +1624,8 @@ void ProcessSaveLoadRequests() {
                 void* slot = nullptr;
                 if (loadReq == 0) {
                     if (fnSaveMgrGetMostRecent) slot = fnSaveMgrGetMostRecent(sm, 1, nullptr);
+                } else if (loadReq > kSaveSlotCount) {
+                    LOGW("InGameLoad req=%d fuera de rango (max %d)", loadReq, kSaveSlotCount);
                 } else if (fnSaveMgrGetSlot) {
                     slot = fnSaveMgrGetSlot(sm, loadReq - 1, nullptr);
                 }
