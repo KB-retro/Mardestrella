@@ -424,12 +424,23 @@ void ApplyFpsIfNeeded() {
     const int curVsync = fnQualityGetVsync ? fnQualityGetVsync()
                        : (fnQualityGetVsyncIl2 ? fnQualityGetVsyncIl2(nullptr) : -1);
     const int curFps = fnAppGetTargetFps ? fnAppGetTargetFps() : -1;
-    if (gen == g_appliedGenFps && curVsync <= 0 && curFps == fps) return;
+    // Si el juego no deja leer el límite actual (curFps < 0), se reafirma una vez por segundo
+    static int64_t lastApplyMs = 0;
+    struct timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t nowMs = static_cast<int64_t>(now.tv_sec) * 1000LL + now.tv_nsec / 1000000LL;
+    const bool changed = gen != g_appliedGenFps;
+    const bool held = curFps == fps || (curFps < 0 && nowMs - lastApplyMs < 1000);
+    if (!changed && curVsync <= 0 && held) return;
+    lastApplyMs = nowMs;
     g_appliedGenFps = gen;
     if (fnQualitySetVsync) fnQualitySetVsync(0);
     else if (fnQualitySetVsyncIl2) fnQualitySetVsyncIl2(0, nullptr);
     fnAppSetTargetFps(fps);
-    LOGI("Applied targetFrameRate=%d (vSyncCount=0, prevVsync=%d, prevFps=%d)", fps, curVsync, curFps);
+    if (changed) {
+        LOGI("Applied targetFrameRate=%d (vSyncCount=0, prevVsync=%d, prevFps=%d, vsyncSetter=%d)", fps, curVsync, curFps,
+             (fnQualitySetVsync || fnQualitySetVsyncIl2) ? 1 : 0);
+    }
 }
 
 int64_t MonotonicNowMs() {
