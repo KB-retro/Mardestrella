@@ -501,6 +501,20 @@ final class Estilo {
         return tv;
     }
 
+    static void sinResaltadoFocus(View v) {
+        if (v == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try { v.setDefaultFocusHighlightEnabled(false); } catch (Throwable ignored) {}
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            int n = vg.getChildCount();
+            for (int i = 0; i < n; i++) {
+                sinResaltadoFocus(vg.getChildAt(i));
+            }
+        }
+    }
+
     static Button boton(Context c, String label, boolean acento) {
         Button b = new Button(c);
         b.setText(label);
@@ -517,6 +531,7 @@ final class Estilo {
         b.setBackground(fila(c));
         b.setFocusable(true);
         b.setFocusableInTouchMode(false);
+        sinResaltadoFocus(b);
         return b;
     }
 
@@ -525,9 +540,10 @@ final class Estilo {
         b.setGravity(Gravity.CENTER);
         b.setIncludeFontPadding(false);
         b.setBackground(pestana(c, false));
-        b.setFocusable(true);
+        b.setFocusable(false);
+        b.setFocusableInTouchMode(false);
+        sinResaltadoFocus(b);
         b.setOnClickListener(v -> accion.run());
-        foco(b, 8, null);
         return b;
     }
 
@@ -580,6 +596,7 @@ final class Estilo {
     static void foco(View v, int radiusDp, Runnable alEnfocar) {
         v.setFocusable(true);
         v.setFocusableInTouchMode(false);
+        sinResaltadoFocus(v);
         v.setOnFocusChangeListener((view, has) -> {
             marcarEnfocado(view, has);
             if (has && alEnfocar != null) alEnfocar.run();
@@ -644,6 +661,7 @@ final class Estilo {
                     | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
             w.getDecorView().setSystemUiVisibility(flags);
         }
+        sinResaltadoFocus(w.getDecorView());
     }
 
     static final class SmoothScrollView extends ScrollView {

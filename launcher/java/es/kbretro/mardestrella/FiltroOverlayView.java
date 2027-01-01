@@ -243,13 +243,13 @@ final class FiltroOverlayView extends View {
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
-            case 7: // Dibujo HD (Suavizado) — acompañado de GPU Bilineal + SMAA Alto
+            case 7: // Dibujo Suave — acompañado de GPU Bilineal seguro (sin MSAA/SMAA)
                 canvas.drawColor(Color.argb(clampAlpha(12f, mult), 255, 250, 242));
                 ensureVignette(w, h, clampAlpha(34f, mult), Color.rgb(28, 22, 24), 0.68f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
-            case 8: // Acuarela / Ilustración — textura sutil de papel + GPU Bilineal + SMAA Alto
+            case 8: // Acuarela / Ilustración — textura sutil de papel + GPU Bilineal seguro
                 canvas.drawColor(Color.argb(clampAlpha(14f, mult), 252, 244, 224));
                 patternPaint.setShader(watercolorPaperShader);
                 patternPaint.setAlpha(clampAlpha(95f, mult));
@@ -258,7 +258,7 @@ final class FiltroOverlayView extends View {
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
-            case 9: // Anime HD (Vívido) — acompañado de GPU Bilineal + FXAA
+            case 9: // Anime Vívido — acompañado de GPU Bilineal seguro (sin FXAA)
                 canvas.drawColor(Color.argb(clampAlpha(10f, mult), 224, 240, 255));
                 ensureVignette(w, h, clampAlpha(68f, mult), Color.rgb(8, 12, 26), 0.64f);
                 canvas.drawRect(0, 0, w, h, vigPaint);

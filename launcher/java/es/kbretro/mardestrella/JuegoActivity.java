@@ -257,6 +257,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             // UnityPlayer.<clinit> instala com.unity3d.player.g0 como handler; re-encadenamos el nuestro encima
             instalarCrashHandlerJava();
             setContentView(mUnityPlayer);
+            Estilo.sinResaltadoFocus(mUnityPlayer);
             mUnityPlayer.requestFocus();
             // PRIORITY_OVERLAY para interceptar Atrás/Back por encima del callback de UnityPlayer en Android 14+
             backCallbackToken = Estilo.registrarBack(this, this::toggleMenu);
@@ -364,7 +365,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         try {
             Estilo.pantallaCompleta(this);
             aplicarFrecuenciaPantalla();
-            if (mUnityPlayer != null) mUnityPlayer.onResume();
+            if (mUnityPlayer != null) {
+                mUnityPlayer.onResume();
+                Estilo.sinResaltadoFocus(mUnityPlayer);
+            }
             if (bridgeIniciado) MardestrellaBridge.apply(this);
             actualizarHudAuxiliar();
             if (menuAbierto && mUnityPlayer != null) {
@@ -416,6 +420,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             if (hasFocus) {
                 Estilo.pantallaCompleta(this);
                 Ajustes.anotarTrace(this, "10: onWindowFocusChanged(true)");
+                if (menuAbierto) {
+                    enfocarFilaActual();
+                    return;
+                }
             }
             if (mUnityPlayer != null) mUnityPlayer.windowFocusChanged(hasFocus);
         } catch (Throwable t) {
@@ -458,6 +466,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         btnAjustesFlotante = Estilo.texto(this, "⚙", 18, Estilo.AMBAR, true);
         btnAjustesFlotante.setGravity(Gravity.CENTER);
         btnAjustesFlotante.setBackground(Estilo.redondeado(Color.argb(145, 12, 19, 38), Estilo.dp(this, 18), Color.argb(190, 242, 193, 90), Estilo.dp(this, 1.5f)));
+        btnAjustesFlotante.setFocusable(false);
+        btnAjustesFlotante.setFocusableInTouchMode(false);
+        Estilo.sinResaltadoFocus(btnAjustesFlotante);
         btnAjustesFlotante.setOnClickListener(v -> toggleMenu());
         int szBtn = Estilo.dp(this, 36);
         FrameLayout.LayoutParams lpGear = new FrameLayout.LayoutParams(szBtn, szBtn, Gravity.TOP | Gravity.END);
@@ -470,6 +481,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         overlayMenu.setBackgroundColor(Color.argb(190, 6, 10, 22));
         overlayMenu.setVisibility(View.GONE);
         overlayMenu.setClickable(true);
+        overlayMenu.setFocusable(false);
+        overlayMenu.setFocusableInTouchMode(false);
+        overlayMenu.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        Estilo.sinResaltadoFocus(overlayMenu);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -617,13 +632,20 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         vistaJuego = 0;
         filaIndice = 0;
         if (mUnityPlayer != null) {
+            mUnityPlayer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             mUnityPlayer.setFocusable(false);
             mUnityPlayer.setFocusableInTouchMode(false);
+            mUnityPlayer.clearFocus();
         }
-        pintarSeccionMenu();
         if (overlayMenu != null) {
             overlayMenu.setVisibility(View.VISIBLE);
             overlayMenu.bringToFront();
+        }
+        pintarSeccionMenu();
+        if (overlayMenu != null) {
+            overlayMenu.post(() -> {
+                if (menuAbierto) enfocarFilaActual();
+            });
         }
         try {
             MardestrellaBridge.setQuickMenuOpen(true);
@@ -633,10 +655,16 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private void cerrarMenu() {
         menuAbierto = false;
-        if (overlayMenu != null) overlayMenu.setVisibility(View.GONE);
+        if (overlayMenu != null) {
+            overlayMenu.clearFocus();
+            overlayMenu.setVisibility(View.GONE);
+        }
         if (mUnityPlayer != null) {
+            mUnityPlayer.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             mUnityPlayer.setFocusable(true);
             mUnityPlayer.setFocusableInTouchMode(true);
+            Estilo.sinResaltadoFocus(mUnityPlayer);
+            if (getWindow() != null) Estilo.sinResaltadoFocus(getWindow().getDecorView());
             mUnityPlayer.requestFocus();
         }
         try {
@@ -739,7 +767,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     mostrarAvisoMenu(Idioma.t(this, avisoOk));
                 })
                 .create();
-        dlg.setOnDismissListener(d -> Estilo.pantallaCompleta(this));
+        dlg.setOnDismissListener(d -> {
+            Estilo.pantallaCompleta(this);
+            if (menuAbierto) enfocarFilaActual();
+        });
         dlg.show();
     }
 
@@ -1061,6 +1092,11 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         }
 
         enfocarFilaActual();
+        if (overlayMenu != null) {
+            overlayMenu.post(() -> {
+                if (menuAbierto) enfocarFilaActual();
+            });
+        }
     }
 
     private void pintarLogrosMenu() {

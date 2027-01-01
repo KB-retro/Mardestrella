@@ -35,7 +35,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.16";
+    static final String VERSION = "1.0.17";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -149,9 +149,9 @@ final class Ajustes {
             "Scanlines Limpias",
             "Solsticio Cálido",
             "Noche Lunar",
-            "Dibujo HD (Suavizado)",
+            "Dibujo Suave",
             "Acuarela / Ilustración",
-            "Anime HD (Vívido)",
+            "Anime Vívido",
             "Fantasía 16-bit (SNES)",
             "Cuento Sepia",
             "Alto Contraste OLED"
@@ -160,9 +160,7 @@ final class Ajustes {
     static final String[] UPSCALER_ES = {
             "Pixel-AA (Recomendado)",
             "Píxel Puro (Point)",
-            "Suave (Bilineal)",
-            "Suavizado HD (FXAA)",
-            "Dibujo HD (SMAA Alto)"
+            "Suave (Bilineal)"
     };
 
     static final String[] INTENSIDAD_ES = {
@@ -309,7 +307,7 @@ final class Ajustes {
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
                     .putInt(K_QUICK_LOAD, -1);
-            if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev)) {
+            if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)) {
                 ed.putBoolean(K_AUTO_BACKUP, false);
             }
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
@@ -317,11 +315,11 @@ final class Ajustes {
                     || "1.0.9".equals(prev) || "1.0.10".equals(prev)
                     || "1.0.11".equals(prev) || "1.0.12".equals(prev)
                     || "1.0.13".equals(prev) || "1.0.14".equals(prev)
-                    || "1.0.15".equals(prev);
+                    || "1.0.15".equals(prev) || "1.0.16".equals(prev);
             if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
                     && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
                     && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)
-                    && !"1.0.15".equals(prev)) {
+                    && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
@@ -333,6 +331,8 @@ final class Ajustes {
                         .putBoolean(K_CRT, false)
                         .putBoolean(K_DITHER, false)
                         .putInt(K_RES_SCALE, 2);
+            } else if (prefs(c).getInt(K_UPSCALER, 0) >= 3) {
+                ed.putInt(K_UPSCALER, 2); // Sanitize removed FXAA/SMAA modes to safe Bilinear
             }
             ed.apply();
             if (prev.isEmpty() && !prefs(c).getBoolean(K_PROFILE_APPLIED, false)) {

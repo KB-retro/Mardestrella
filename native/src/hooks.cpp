@@ -132,7 +132,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.16 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.17 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -460,24 +460,22 @@ void ApplyUrpSettingsIfNeeded() {
 
     int effectiveMode = config::g.upscalerMode.load(std::memory_order_relaxed);
     const int vFilter = config::g.visualFilter.load(std::memory_order_relaxed);
-    if (effectiveMode == 0) {
-        if (vFilter == 7 || vFilter == 8) {
-            effectiveMode = 4; // SMAA High + Bilinear for painterly / HD drawing filters
-        } else if (vFilter == 9) {
-            effectiveMode = 3; // FXAA + Bilinear for Anime HD
-        }
+    if (effectiveMode == 0 && (vFilter == 7 || vFilter == 8 || vFilter == 9)) {
+        effectiveMode = 2; // safe GPU Bilinear for soft/painterly/vivid filters
     }
 
     int upscaleMethod = 2; // PixelAA (default)
-    int msaa = 1;
-    int32_t aaMode = 0; // None
-    int32_t aaQual = 0; // Low
+    // Sea of Stars' custom URP 2D renderer / stripped Android build corrupts
+    // tilemap & lighting buffers (cyan/magenta) when MSAA > 1 or FXAA/SMAA is forced.
+    const int msaa = 1;
+    const int32_t aaMode = 0; // None
+    const int32_t aaQual = 0; // Low
     switch (effectiveMode) {
-        case 1: upscaleMethod = 0; msaa = 1; aaMode = 0; aaQual = 0; break; // Point
-        case 2: upscaleMethod = 1; msaa = 1; aaMode = 0; aaQual = 0; break; // Bilinear
-        case 3: upscaleMethod = 1; msaa = 2; aaMode = 1; aaQual = 1; break; // FXAA + Bilinear
-        case 4: upscaleMethod = 1; msaa = 4; aaMode = 2; aaQual = 2; break; // SMAA High + Bilinear
-        default: upscaleMethod = 2; msaa = 1; aaMode = 0; aaQual = 0; break; // PixelAA
+        case 1: upscaleMethod = 0; break; // Point
+        case 2:
+        case 3:
+        case 4: upscaleMethod = 1; break; // Bilinear (legacy 3/4 healed safely)
+        default: upscaleMethod = 2; break; // PixelAA
     }
     if (fnUrpSetUpscaleMethod) {
         fnUrpSetUpscaleMethod(rp, upscaleMethod, nullptr);
@@ -490,7 +488,6 @@ void ApplyUrpSettingsIfNeeded() {
         if (IsUnityObjectAlive(uacd)) {
             if (fnCamSetAA) fnCamSetAA(uacd, aaMode, nullptr);
             if (fnCamSetAAQuality) fnCamSetAAQuality(uacd, aaQual, nullptr);
-            if (aaMode > 0 && fnCamSetPostProc) fnCamSetPostProc(uacd, 1, nullptr);
             g_lastAppliedCam = cam;
         }
     }
@@ -1651,6 +1648,21 @@ uint8_t (*origCanAutoTimeHit)(void* self, void* moveDef, const void* method) = n
 uint8_t (*origCanAutoTimeBlock)(void* self, const void* method) = nullptr;
 std::atomic<int64_t> g_lastTimedCueMs{0};
 
+void ReadFloatVolumeParamOrig(void* paramObj, bool& hasOrig, float& origVal, uint8_t& origOvr) {
+    if (hasOrig || !paramObj || !il2cpp::g.object_get_class) return;
+    il2cpp::Class* pcls = il2cpp::g.object_get_class(paramObj);
+    if (!pcls) return;
+    std::size_t offOvr = 0;
+    std::size_t offVal = 0;
+    if (!il2cpp::FindFieldOffsetHierarchy(pcls, "m_OverrideState", offOvr) ||
+        !il2cpp::FindFieldOffsetHierarchy(pcls, "m_Value", offVal)) {
+        return;
+    }
+    origOvr = FieldAt<uint8_t>(paramObj, offOvr);
+    origVal = FieldAt<float>(paramObj, offVal);
+    hasOrig = true;
+}
+
 void ModifyFloatVolumeParam(void* paramObj, bool restoreOrig, float targetVal, uint8_t targetOvr,
                             bool& hasOrig, float& origVal, uint8_t& origOvr) {
     if (!paramObj || !il2cpp::g.object_get_class) return;
@@ -1744,12 +1756,14 @@ void ApplyPostProcessAndInputIfNeeded() {
         if (g_clsColorAdj && il2cpp::IsInstanceOf(comp, g_clsColorAdj)) {
             if (g_hasColorAdjSat) {
                 void* p = FieldAt<void*>(comp, g_offColorAdjSat);
+                ReadFloatVolumeParamOrig(p, g_hasOrigSat, g_origSat, g_origSatOvr);
                 const float base = g_hasOrigSat ? g_origSat : 0.0f;
                 const float target = std::clamp(base + static_cast<float>(sat), -100.0f, 100.0f);
                 ModifyFloatVolumeParam(p, sat == 0, target, 1, g_hasOrigSat, g_origSat, g_origSatOvr);
             }
             if (g_hasColorAdjCon) {
                 void* p = FieldAt<void*>(comp, g_offColorAdjCon);
+                ReadFloatVolumeParamOrig(p, g_hasOrigCon, g_origCon, g_origConOvr);
                 const float base = g_hasOrigCon ? g_origCon : 0.0f;
                 const float target = std::clamp(base + static_cast<float>(con), -100.0f, 100.0f);
                 ModifyFloatVolumeParam(p, con == 0, target, 1, g_hasOrigCon, g_origCon, g_origConOvr);
@@ -1757,6 +1771,7 @@ void ApplyPostProcessAndInputIfNeeded() {
         } else if (g_clsBloom && il2cpp::IsInstanceOf(comp, g_clsBloom)) {
             if (g_hasBloomIntensity) {
                 void* p = FieldAt<void*>(comp, g_offBloomIntensity);
+                ReadFloatVolumeParamOrig(p, g_hasOrigBloom, g_origBloom, g_origBloomOvr);
                 float base = g_hasOrigBloom ? g_origBloom : 0.45f;
                 if (base <= 0.001f) base = 0.45f;
                 const float target = (bloomPct == 0)

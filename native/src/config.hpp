@@ -24,7 +24,7 @@ struct ModConfig {
     std::atomic<int> visualFilter{0};   // 0..12
     std::atomic<bool> crtEnabled{false};
     std::atomic<bool> ditherEnabled{false};
-    std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear, 3=FXAA+Bilinear, 4=SMAA High+Bilinear
+    std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear
     std::atomic<int> sharpness{1};      // 0=Suave, 1=Media, 2=Alta (filter intensity)
     std::atomic<int> resScaleIdx{2};    // kept for JNI signature stability (URP renderScale forced to 1.0)
     std::atomic<int> pendingQuickLoad{-1};       // -1=none, 0=latest/auto, 1..9=slot 0..8
@@ -124,7 +124,7 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
     g.visualFilter.store(std::clamp(visualFilter, 0, 12), std::memory_order_relaxed);
     g.crtEnabled.store(crtEnabled, std::memory_order_relaxed);
     g.ditherEnabled.store(ditherEnabled, std::memory_order_relaxed);
-    g.upscalerMode.store(std::clamp(upscalerMode, 0, 4), std::memory_order_relaxed);
+    g.upscalerMode.store(std::clamp(upscalerMode, 0, 2), std::memory_order_relaxed);
     g.sharpness.store(std::clamp(sharpness, 0, 2), std::memory_order_relaxed);
     g.resScaleIdx.store(std::clamp(resScaleIdx, 0, 4), std::memory_order_relaxed);
     g.generation.fetch_add(1, std::memory_order_release);

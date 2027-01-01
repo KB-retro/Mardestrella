@@ -203,7 +203,10 @@ public class OpcionesActivity extends Activity {
                     mostrarAviso(Idioma.t(this, avisoOk));
                 })
                 .create();
-        dlg.setOnDismissListener(d -> Estilo.pantallaCompleta(this));
+        dlg.setOnDismissListener(d -> {
+            Estilo.pantallaCompleta(this);
+            enfocarFilaActual();
+        });
         dlg.show();
     }
 
@@ -714,6 +717,7 @@ public class OpcionesActivity extends Activity {
         }
 
         enfocarFilaActual();
+        if (filas != null) filas.post(this::enfocarFilaActual);
     }
 
     private void enfocarFilaActual() {

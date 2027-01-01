@@ -200,11 +200,9 @@ final class Idioma {
         EN.put("Error al guardar la copia.", "Failed to save backup.");
         EN.put("Error al cargar la copia.", "Failed to load backup.");
         EN.put("Mostrar logros ocultos", "Show hidden achievements");
-        EN.put("Suavizado HD (FXAA)", "HD Smoothing (FXAA)");
-        EN.put("Dibujo HD (SMAA Alto)", "HD Drawing (SMAA High)");
-        EN.put("Dibujo HD (Suavizado)", "HD Drawing (Smoothed)");
+        EN.put("Dibujo Suave", "Soft Illustration");
         EN.put("Acuarela / Ilustración", "Watercolor / Illustration");
-        EN.put("Anime HD (Vívido)", "HD Anime (Vivid)");
+        EN.put("Anime Vívido", "Vivid Anime");
         EN.put("Fantasía 16-bit (SNES)", "16-bit Fantasy (SNES)");
         EN.put("Cuento Sepia", "Storybook Sepia");
         EN.put("Alto Contraste OLED", "OLED High Contrast");
