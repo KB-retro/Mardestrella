@@ -501,12 +501,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             if (hasFocus) {
                 Estilo.pantallaCompleta(this);
                 Ajustes.anotarTrace(this, "10: onWindowFocusChanged(true)");
-                if (menuAbierto) {
-                    enfocarFilaActual();
-                    return;
-                }
+                if (menuAbierto) enfocarFilaActual();
             }
-            if (mUnityPlayer != null) mUnityPlayer.windowFocusChanged(hasFocus);
+            // Los diálogos del menú quitan el foco: Unity no debe enterarse de esa pérdida
+            // y siempre tiene que recibir la recuperación, o se queda congelado.
+            if (mUnityPlayer != null && (hasFocus || !menuAbierto)) {
+                mUnityPlayer.windowFocusChanged(hasFocus);
+            }
         } catch (Throwable t) {
             registrarError("onWindowFocusChanged", t);
         }
