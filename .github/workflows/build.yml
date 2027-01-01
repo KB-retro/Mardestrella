@@ -44,8 +44,8 @@ jobs:
       - name: Upload Android Patcher APK
         uses: actions/upload-artifact@v4
         with:
-          name: Mardestrella-Patcher-v1.0.19
-          path: build/Mardestrella-Patcher-v1.0.19.apk
+          name: Mardestrella-Patcher
+          path: build/Mardestrella-Patcher-v*.apk
 
       - name: Upload CLI patcher bundle
         uses: actions/upload-artifact@v4
