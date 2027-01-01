@@ -78,6 +78,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private FiltroOverlayView filtroOverlay;
     private FrameLayout overlayMenu;
+    // Vista previa con mando: el menú se oculta y solo queda la opción que se está cambiando
+    private FrameLayout capaPrevia;
+    private TextView previaNombre, previaValor;
     private LinearLayout pestanasMenu, filasMenu;
     private HorizontalScrollView hsvPestanasMenu;
     private Estilo.SmoothScrollView scrollMenu;
@@ -421,6 +424,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     @Override protected void onPause() {
+        cerrarVistaPrevia();
         detenerVibracion();
         fpsLoopActivo = false;
         if (filtroOverlay != null) filtroOverlay.detener();
@@ -737,6 +741,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private void cerrarMenu() {
         menuAbierto = false;
+        cerrarVistaPrevia();
         if (overlayMenu != null) {
             overlayMenu.clearFocus();
             overlayMenu.setVisibility(View.GONE);
@@ -1321,6 +1326,79 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         filasMenu.addView(row, lp);
     }
 
+    private boolean enVistaPrevia() {
+        return capaPrevia != null;
+    }
+
+    private static boolean vieneDeMando(KeyEvent e) {
+        return KeyEvent.isGamepadButton(e.getKeyCode())
+                || (e.getSource() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (e.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    }
+
+    private boolean filaEsOpcion(int i) {
+        return i >= 0 && i < itemsMenu.size() && itemsMenu.get(i).onNext != null;
+    }
+
+    private void abrirVistaPrevia() {
+        if (enVistaPrevia() || overlayMenu == null || !filaEsOpcion(filaIndice)) return;
+        capaPrevia = new FrameLayout(this);
+        capaPrevia.setOnClickListener(v -> cerrarVistaPrevia()); // tocar la pantalla vuelve al menú
+
+        LinearLayout tarjeta = new LinearLayout(this);
+        tarjeta.setOrientation(LinearLayout.VERTICAL);
+        tarjeta.setBackground(Estilo.redondeado(Color.argb(205, 10, 15, 30), Estilo.dp(this, 10),
+                Estilo.AMBAR, Estilo.dp(this, 1.5f)));
+        tarjeta.setPadding(Estilo.dp(this, 20), Estilo.dp(this, 10), Estilo.dp(this, 20), Estilo.dp(this, 8));
+
+        LinearLayout linea = new LinearLayout(this);
+        linea.setGravity(Gravity.CENTER_VERTICAL);
+        previaNombre = Estilo.texto(this, "", 13f, Estilo.TEXTO, true);
+        previaValor = Estilo.texto(this, "", 13f, Estilo.AMBAR, true);
+        linea.addView(previaNombre, new LinearLayout.LayoutParams(0, -2, 1f));
+        linea.addView(previaValor, new LinearLayout.LayoutParams(-2, -2));
+        tarjeta.addView(linea, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView ayuda = Estilo.texto(this, Idioma.t(this, "◀▶ Cambiar   ▲▼ Otra opción   A/B Volver"),
+                10f, Color.rgb(206, 216, 232), false);
+        ayuda.setGravity(Gravity.CENTER);
+        tarjeta.addView(ayuda, new LinearLayout.LayoutParams(-1, -2));
+
+        int ancho = Math.min(Estilo.dp(this, 420),
+                getResources().getDisplayMetrics().widthPixels - Estilo.dp(this, 24));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ancho, -2,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = Estilo.dp(this, 14);
+        capaPrevia.addView(tarjeta, lp);
+        addContentView(capaPrevia, new ViewGroup.LayoutParams(-1, -1));
+        overlayMenu.setVisibility(View.INVISIBLE);
+        actualizarVistaPrevia();
+        // El juego tiene que dibujar para que se vean los cambios; los controles siguen bloqueados
+        try {
+            if (mUnityPlayer != null) mUnityPlayer.resume();
+        } catch (Throwable ignored) {}
+    }
+
+    private void cerrarVistaPrevia() {
+        if (!enVistaPrevia()) return;
+        ViewGroup padre = (ViewGroup) capaPrevia.getParent();
+        if (padre != null) padre.removeView(capaPrevia);
+        capaPrevia = null;
+        if (!menuAbierto) return;
+        if (overlayMenu != null) overlayMenu.setVisibility(View.VISIBLE);
+        try {
+            if (mUnityPlayer != null) mUnityPlayer.pause();
+        } catch (Throwable ignored) {}
+        enfocarFilaActual();
+    }
+
+    private void actualizarVistaPrevia() {
+        if (!enVistaPrevia() || !filaEsOpcion(filaIndice)) return;
+        ViewGroup fila = (ViewGroup) itemsMenu.get(filaIndice).view;
+        previaNombre.setText(((TextView) fila.getChildAt(0)).getText());
+        previaValor.setText(((TextView) fila.getChildAt(1)).getText());
+    }
+
     private void enfocarFilaActual() {
         int count = itemsMenu.size();
         if (count == 0) return;
@@ -1342,8 +1420,11 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private void moverSeleccion(int delta) {
         int count = itemsMenu.size();
         if (count == 0) return;
-        filaIndice = (filaIndice + delta + count) % count;
-        enfocarFilaActual();
+        do {
+            filaIndice = (filaIndice + delta + count) % count;
+        } while (enVistaPrevia() && !filaEsOpcion(filaIndice));
+        if (enVistaPrevia()) actualizarVistaPrevia();
+        else enfocarFilaActual();
     }
 
     private void cambiarFilaActual(int delta) {
@@ -1351,6 +1432,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         MenuItem it = itemsMenu.get(filaIndice);
         if (delta > 0 && it.onNext != null) it.onNext.run();
         else if (delta < 0 && it.onPrev != null) it.onPrev.run();
+        actualizarVistaPrevia();
     }
 
     private void activarFilaActual() {
@@ -1477,7 +1559,8 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
         if (kc == KeyEvent.KEYCODE_BACK || kc == KeyEvent.KEYCODE_BUTTON_MODE) {
             if (down && primerPulso) {
-                if (menuAbierto) manejarBackMenu();
+                if (enVistaPrevia()) cerrarVistaPrevia();
+                else if (menuAbierto) manejarBackMenu();
                 else toggleMenu();
             }
             return true;
@@ -1498,7 +1581,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             if (down) {
                 long now = SystemClock.uptimeMillis();
                 if (kc == KeyEvent.KEYCODE_BUTTON_R1 || kc == KeyEvent.KEYCODE_BUTTON_L1) {
-                    if (primerPulso && now - ultimoAccionMs >= 90L) {
+                    if (!enVistaPrevia() && primerPulso && now - ultimoAccionMs >= 90L) {
                         ultimoAccionMs = now;
                         int delta = (kc == KeyEvent.KEYCODE_BUTTON_R1) ? 1 : (SECCIONES.length - 1);
                         seccionMenu = (seccionMenu + delta) % SECCIONES.length;
@@ -1539,12 +1622,17 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 if (Ajustes.esBotonConfirmar(this, kc) || kc == KeyEvent.KEYCODE_SPACE) {
                     if (primerPulso && now - ultimoAccionMs >= 110L) {
                         ultimoAccionMs = now;
-                        activarFilaActual();
+                        if (enVistaPrevia()) cerrarVistaPrevia();
+                        else if (seccionMenu == 1 && vieneDeMando(event) && filaEsOpcion(filaIndice)) abrirVistaPrevia();
+                        else activarFilaActual();
                     }
                     return true;
                 }
                 if (Ajustes.esBotonCancelar(this, kc)) {
-                    if (primerPulso) manejarBackMenu();
+                    if (primerPulso) {
+                        if (enVistaPrevia()) cerrarVistaPrevia();
+                        else manejarBackMenu();
+                    }
                     return true;
                 }
             }

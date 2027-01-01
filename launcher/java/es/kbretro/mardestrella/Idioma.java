@@ -133,6 +133,7 @@ final class Idioma {
         // Backup
         EN.put("Copias de seguridad", "Save Backups");
         EN.put("Volver", "Back");
+        EN.put("◀▶ Cambiar   ▲▼ Otra opción   A/B Volver", "◀▶ Change   ▲▼ Other option   A/B Back");
         EN.put("🕘  Restaurar copia automática", "🕘  Restore automatic backup");
         EN.put("Todavía no hay copias automáticas.", "There are no automatic backups yet.");
         EN.put("(antes de restaurar)", "(before restoring)");
