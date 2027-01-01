@@ -185,7 +185,7 @@ public class BackupActivity extends Activity {
             lista.add(btnSyncLoad);
         }
 
-        Button btnAuto = Estilo.boton(this, "🕘  Restaurar copia automática", false);
+        Button btnAuto = Estilo.boton(this, Idioma.t(this, "🕘  Restaurar copia automática"), false);
         final int idxAuto = lista.size();
         btnAuto.setOnClickListener(v -> {
             filaIndice = idxAuto;
@@ -218,7 +218,7 @@ public class BackupActivity extends Activity {
     private void elegirCopia() {
         final List<File> copias = Ajustes.copiasAutomaticas(this);
         if (copias.isEmpty()) {
-            estado.setText("Todavía no hay copias automáticas.");
+            estado.setText(Idioma.t(this, "Todavía no hay copias automáticas."));
             return;
         }
         java.text.DateFormat fmt = java.text.DateFormat.getDateTimeInstance();
@@ -226,17 +226,24 @@ public class BackupActivity extends Activity {
         for (int i = 0; i < nombres.length; i++) {
             File f = copias.get(i);
             nombres[i] = fmt.format(new java.util.Date(f.lastModified()))
-                    + (f.getName().contains("antes_restaurar") ? " (antes de restaurar)" : "");
+                    + (f.getName().contains("antes_restaurar") ? " " + Idioma.t(this, "(antes de restaurar)") : "");
         }
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Elige la copia a restaurar")
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(
+                this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(Idioma.t(this, "Elige la copia a restaurar"))
                 .setItems(nombres, (d, i) -> {
                     int n = Ajustes.restaurarCopia(this, copias.get(i));
-                    estado.setText(n > 0 ? "Copia restaurada (" + n + " archivos)."
-                            : "No se pudo restaurar la copia.");
+                    estado.setText(n > 0
+                            ? Idioma.t(this, "Copia restaurada.") + " (" + n + ")"
+                            : Idioma.t(this, "No se pudo restaurar la copia."));
                 })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setNegativeButton(Idioma.t(this, "Cancelar"), null)
+                .create();
+        dlg.setOnDismissListener(d -> {
+            Estilo.pantallaCompleta(this);
+            enfocarActual();
+        });
+        dlg.show();
     }
 
     @Override protected void onResume() {

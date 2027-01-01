@@ -133,6 +133,12 @@ final class Idioma {
         // Backup
         EN.put("Copias de seguridad", "Save Backups");
         EN.put("Volver", "Back");
+        EN.put("🕘  Restaurar copia automática", "🕘  Restore automatic backup");
+        EN.put("Todavía no hay copias automáticas.", "There are no automatic backups yet.");
+        EN.put("(antes de restaurar)", "(before restoring)");
+        EN.put("Elige la copia a restaurar", "Choose a backup to restore");
+        EN.put("Copia restaurada.", "Backup restored.");
+        EN.put("No se pudo restaurar la copia.", "Could not restore the backup.");
         EN.put("No se encontraron partidas en el almacenamiento de la app.", "No save files were found in app storage.");
 
         // v1.0.10: Turbo, Música, Auto-backup, Perfil, Trucos y Estadísticas

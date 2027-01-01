@@ -967,6 +967,7 @@ final class Ajustes {
     private static void zipSavesRec(File root, File cur, ZipOutputStream zos, int[] count) throws Exception {
         File[] list = cur.listFiles();
         if (list == null) return;
+        java.util.Arrays.sort(list); // orden estable: mismas partidas = mismo zip
         byte[] buf = new byte[8192];
         for (File f : list) {
             String n = f.getName();
@@ -1175,7 +1176,7 @@ final class Ajustes {
             if (f.length() > 0) out.add(f);
         }
         File previa = new File(carpetaDatos(c), "mardestrella_antes_restaurar.zip");
-        if (previa.length() > 0) out.add(previa);
+        if (previa.length() > 22) out.add(previa); // 22 bytes = zip vacío
         return out;
     }
 
@@ -1187,9 +1188,16 @@ final class Ajustes {
             java.nio.file.Files.copy(elegida.toPath(), src.toPath(),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             int[] actuales = { 0 };
-            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(
-                    new File(root, "mardestrella_antes_restaurar.zip")))) {
+            File nueva = new File(root, "mardestrella_antes_restaurar.zip.tmp");
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(nueva))) {
                 zipSavesRec(root, root, zos, actuales);
+            }
+            // Sin partidas no hay nada que respaldar; se conserva el respaldo previo
+            if (actuales[0] == 0) {
+                nueva.delete();
+            } else if (!nueva.renameTo(new File(root, "mardestrella_antes_restaurar.zip"))) {
+                src.delete();
+                return -1;
             }
         } catch (Exception e) {
             return -1;
