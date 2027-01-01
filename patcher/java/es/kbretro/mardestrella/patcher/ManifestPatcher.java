@@ -20,6 +20,8 @@ public final class ManifestPatcher {
     private static final int RES_XML_END_ELEMENT = 0x0103;
 
     private static final int UTF8_FLAG = 0x00000100;
+    private static final int SORTED_FLAG = 0x00000001;
+    private static final int ATTR_PROCESS_RES_ID = 0x01010011;
     private static final int TYPE_STRING = 0x03;
     private static final int TYPE_INT_BOOLEAN = 0x12;
 
@@ -117,12 +119,15 @@ public final class ManifestPatcher {
         StringPool sp = StringPool.parse(data, 8, spSize);
         int pos = 8 + spSize;
 
-        byte[] resMap = new byte[0];
+        List<Integer> resIds = new ArrayList<>();
         if (pos + 8 <= data.length) {
             int ctype = buf.getShort(pos) & 0xFFFF;
             int csize = buf.getInt(pos + 4);
             if (ctype == RES_XML_RESOURCE_MAP_TYPE) {
-                resMap = slice(data, pos, csize);
+                int count = (csize - 8) / 4;
+                for (int i = 0; i < count; i++) {
+                    resIds.add(buf.getInt(pos + 8 + i * 4));
+                }
                 pos += csize;
             }
         }
@@ -152,10 +157,12 @@ public final class ManifestPatcher {
         }
         root.children = keptRootChildren;
 
+        ensureAttrResId(sp, resIds, "process", ATTR_PROCESS_RES_ID);
         int idxLanzador = sp.ensure(ACT_LANZADOR);
         int idxJuego = sp.ensure(ACT_JUEGO);
         int idxOpciones = sp.ensure(ACT_OPCIONES);
         int idxBackup = sp.ensure(ACT_BACKUP);
+        int idxGameProc = sp.ensure(":game");
 
         Node appNode = null;
         for (Object ch : root.children) {
@@ -245,9 +252,11 @@ public final class ManifestPatcher {
         unityAct.children = keptChildren;
         unityAct.setBoolAttr(sp, "exported", false);
 
+        // JuegoActivity runs in isolated :game process so Unity teardown never kills LanzadorActivity
         Node juegoAct = unityAct.cloneNode();
         juegoAct.setStrAttr(sp, "name", idxJuego);
         juegoAct.setBoolAttr(sp, "exported", false);
+        setOrAddStrAttr(juegoAct, sp, resIds, "process", ATTR_PROCESS_RES_ID, idxGameProc);
 
         Node lanzAct = unityAct.cloneNode();
         lanzAct.children = new ArrayList<>();
@@ -274,7 +283,14 @@ public final class ManifestPatcher {
 
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         body.write(sp.encode());
-        body.write(resMap);
+        if (!resIds.isEmpty()) {
+            ByteBuffer rm = ByteBuffer.allocate(8 + resIds.size() * 4).order(ByteOrder.LITTLE_ENDIAN);
+            rm.putShort((short) RES_XML_RESOURCE_MAP_TYPE);
+            rm.putShort((short) 8);
+            rm.putInt(8 + resIds.size() * 4);
+            for (int rid : resIds) rm.putInt(rid);
+            body.write(rm.array());
+        }
         for (byte[] p : prefix) body.write(p);
         root.writeTo(body);
         for (byte[] s : suffix) body.write(s);
@@ -286,6 +302,56 @@ public final class ManifestPatcher {
         out.putInt(8 + bodyBytes.length);
         out.put(bodyBytes);
         return new Result(out.array(), cleanedComponents, cleanedAppName, removedOverlayPerm);
+    }
+
+    private static int ensureAttrResId(StringPool sp, List<Integer> resIds, String attrName, int resId) {
+        for (int i = 0; i < resIds.size(); i++) {
+            if (resIds.get(i) == resId) return i;
+        }
+        int idx = sp.strings.size();
+        sp.strings.add(attrName);
+        sp.flags &= ~SORTED_FLAG;
+        while (resIds.size() < idx) resIds.add(0);
+        resIds.add(resId);
+        return idx;
+    }
+
+    private static void setOrAddStrAttr(Node node, StringPool sp, List<Integer> resIds,
+                                        String attrName, int resId, int valStrIdx) {
+        for (Attr a : node.attrs) {
+            int rid = (a.name >= 0 && a.name < resIds.size()) ? resIds.get(a.name) : 0;
+            if (rid == resId || attrName.equals(sp.get(a.name))) {
+                a.rawVal = valStrIdx;
+                a.dtype = TYPE_STRING;
+                a.data = valStrIdx;
+                return;
+            }
+        }
+        Attr nameAttr = node.findAttr(sp, "name");
+        int androidNs = (nameAttr != null) ? nameAttr.ns : -1;
+        int idxAttr = ensureAttrResId(sp, resIds, attrName, resId);
+        Attr newAttr = new Attr();
+        newAttr.ns = androidNs;
+        newAttr.name = idxAttr;
+        newAttr.rawVal = valStrIdx;
+        newAttr.tvSize = 8;
+        newAttr.res0 = 0;
+        newAttr.dtype = TYPE_STRING;
+        newAttr.data = valStrIdx;
+
+        int ins = node.attrs.size();
+        for (int i = 0; i < node.attrs.size(); i++) {
+            Attr a = node.attrs.get(i);
+            int rid = (a.name >= 0 && a.name < resIds.size()) ? resIds.get(a.name) : 0;
+            if (rid == 0 || rid > resId) {
+                ins = i;
+                break;
+            }
+        }
+        node.attrs.add(ins, newAttr);
+        if (node.idIdx > 0 && ins < node.idIdx) node.idIdx++;
+        if (node.clsIdx > 0 && ins < node.clsIdx) node.clsIdx++;
+        if (node.styIdx > 0 && ins < node.styIdx) node.styIdx++;
     }
 
     private static boolean isLauncherFilter(StringPool sp, Object obj) {
@@ -578,6 +644,7 @@ public final class ManifestPatcher {
             int i = strings.indexOf(s);
             if (i >= 0) return i;
             strings.add(s);
+            flags &= ~SORTED_FLAG;
             return strings.size() - 1;
         }
 

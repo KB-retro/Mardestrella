@@ -92,6 +92,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private long ultimoAutoBackupMs = 0L;
     private boolean menuAbierto = false;
     private boolean bridgeIniciado = false;
+    private boolean saliendoAlLauncher = false;
+    private boolean saliendoApp = false;
+    private static volatile int instanciasActivas = 0;
     private Object backCallbackToken = null;
     private Thread.UncaughtExceptionHandler handlerPropio = null;
     private long ultimoToggleMenuMs = 0L;
@@ -218,23 +221,63 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         root.addView(sv, lps);
 
         Button back = Estilo.boton(this, Idioma.t(this, "⌂  Volver al Launcher"), true);
-        back.setOnClickListener(v -> {
-            Ajustes.anotarTrace(this, "CLEAN_EXIT: error screen back");
-            Intent i = new Intent(this, LanzadorActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            i.putExtra("desde_juego", true);
-            startActivity(i);
-            finish();
-        });
+        back.setOnClickListener(v -> volverAlLauncher(false, "CLEAN_EXIT: error screen back"));
         root.addView(back, new LinearLayout.LayoutParams(-2, -2));
         setContentView(root);
         Estilo.pantallaCompleta(this);
+    }
+
+    private void volverAlLauncher(boolean guardarAutoBackup, String traceMsg) {
+        if (saliendoAlLauncher || saliendoApp) return;
+        saliendoAlLauncher = true;
+        detenerVibracion();
+        fpsLoopActivo = false;
+        if (filtroOverlay != null) filtroOverlay.detener();
+        uiHandler.removeCallbacks(iniciarBridgeDiferido);
+        if (guardarAutoBackup && Ajustes.autoBackup(this)) {
+            ultimoAutoBackupMs = SystemClock.uptimeMillis();
+            Ajustes.crearAutoBackup(this);
+        }
+        Ajustes.sincronizarIni(this);
+        Ajustes.anotarTrace(this, traceMsg);
+        if (mUnityPlayer != null) {
+            try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
+        }
+        Intent i = new Intent(this, LanzadorActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra("desde_juego", true);
+        startActivity(i);
+        overridePendingTransition(0, 0);
+        finish();
+    }
+
+    private void salirDelJuego() {
+        if (saliendoApp) return;
+        saliendoApp = true;
+        detenerVibracion();
+        fpsLoopActivo = false;
+        if (filtroOverlay != null) filtroOverlay.detener();
+        uiHandler.removeCallbacks(iniciarBridgeDiferido);
+        if (Ajustes.autoBackup(this)) {
+            ultimoAutoBackupMs = SystemClock.uptimeMillis();
+            Ajustes.crearAutoBackup(this);
+        }
+        Ajustes.sincronizarIni(this);
+        Ajustes.anotarTrace(this, "CLEAN_EXIT: quick menu quit");
+        if (mUnityPlayer != null) {
+            try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
+        }
+        finishAffinity();
+        try { finishAndRemoveTask(); } catch (Throwable ignored) {}
+        uiHandler.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 150L);
     }
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
         instancia = this;
+        instanciasActivas++;
+        Ajustes.recargarDesdeIni(this);
         vibracionPrefCache = Ajustes.vibracion(this);
         Ajustes.migrarVersion(this);
         quickLoadOnStart = getIntent() != null ? getIntent().getIntExtra("quick_load_slot", -1) : -1;
@@ -306,11 +349,20 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         detenerVibracion();
         MardestrellaBridge.setQuickMenuOpen(false);
         if (instancia == this) instancia = null;
+        instanciasActivas = Math.max(0, instanciasActivas - 1);
         fpsLoopActivo = false;
         uiHandler.removeCallbacks(iniciarBridgeDiferido);
         Estilo.desregistrarBack(this, backCallbackToken);
         backCallbackToken = null;
         if (filtroOverlay != null) filtroOverlay.detener();
+        if (saliendoAlLauncher || saliendoApp || isFinishing()) {
+            // En proceso :game aislado, evitar mUnityPlayer.destroy() (puede causar SIGSEGV con hooks Dobby)
+            super.onDestroy();
+            if (instanciasActivas == 0) {
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+            return;
+        }
         try {
             if (mUnityPlayer != null) mUnityPlayer.destroy();
         } catch (Throwable t) {
@@ -343,7 +395,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         detenerVibracion();
         fpsLoopActivo = false;
         if (filtroOverlay != null) filtroOverlay.detener();
-        if (Ajustes.autoBackup(this)) {
+        if (!saliendoAlLauncher && !saliendoApp && Ajustes.autoBackup(this)) {
             long now = SystemClock.uptimeMillis();
             if (now - ultimoAutoBackupMs >= 60_000L) {
                 ultimoAutoBackupMs = now;
@@ -1056,22 +1108,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
             default: { // Sistema (última pestaña)
                 Ajustes.PerfilConsola perfil = Ajustes.detectarConsola(c);
-                botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), true, () -> {
-                    if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
-                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu back");
-                    if (mUnityPlayer != null) try { mUnityPlayer.pause(); } catch (Throwable ignored) {}
-                    Intent i = new Intent(this, LanzadorActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    i.putExtra("desde_juego", true);
-                    startActivity(i);
-                    finish();
-                });
-                botonAccion(Idioma.t(c, "✕  Salir del juego"), false, () -> {
-                    if (Ajustes.autoBackup(c)) Ajustes.crearAutoBackup(c);
-                    Ajustes.anotarTrace(c, "CLEAN_EXIT: quick menu quit");
-                    finishAffinity();
-                    System.exit(0);
-                });
+                botonAccion(Idioma.t(c, "⌂  Volver al Launcher"), true, () ->
+                        volverAlLauncher(true, "CLEAN_EXIT: quick menu back"));
+                botonAccion(Idioma.t(c, "✕  Salir del juego"), false, this::salirDelJuego);
                 filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }

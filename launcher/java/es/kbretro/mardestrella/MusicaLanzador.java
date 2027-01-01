@@ -27,7 +27,7 @@ final class MusicaLanzador {
 
     private static MediaPlayer player;
     private static Thread pcmThread;
-    private static volatile boolean pcmStop;
+    private static volatile int pcmGen = 0;
     private static volatile String pistaActual = "";
 
     private MusicaLanzador() {}
@@ -100,7 +100,7 @@ final class MusicaLanzador {
     }
 
     static synchronized void parar() {
-        pcmStop = true;
+        pcmGen++;
         if (pcmThread != null) {
             pcmThread.interrupt();
             pcmThread = null;
@@ -151,9 +151,9 @@ final class MusicaLanzador {
             probe = null;
             if (track < 0 || fmt == null) return false;
 
-            pcmStop = false;
+            final int myGen = ++pcmGen;
             final int audioTrackIdx = track;
-            pcmThread = new Thread(() -> buclePcm(c, uri, assetPath, audioTrackIdx), "MardestrellaBGM");
+            pcmThread = new Thread(() -> buclePcm(c, uri, assetPath, audioTrackIdx, myGen), "MardestrellaBGM");
             pcmThread.setDaemon(true);
             pcmThread.start();
             return true;
@@ -164,7 +164,7 @@ final class MusicaLanzador {
         }
     }
 
-    private static void buclePcm(Context c, Uri uri, String assetPath, int trackIdx) {
+    private static void buclePcm(Context c, Uri uri, String assetPath, int trackIdx, int myGen) {
         MediaExtractor ex = null;
         MediaCodec codec = null;
         AudioTrack at = null;
@@ -203,7 +203,7 @@ final class MusicaLanzador {
             byte[] pcmBuf = new byte[16384];
             boolean inputEos = false;
             boolean trimmingLead = true;
-            while (!pcmStop && !Thread.currentThread().isInterrupted()) {
+            while (myGen == pcmGen && !Thread.currentThread().isInterrupted()) {
                 if (!inputEos) {
                     int inIdx = codec.dequeueInputBuffer(8000);
                     if (inIdx >= 0) {

@@ -148,6 +148,7 @@ public class LanzadorActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Ajustes.recargarDesdeIni(this);
         Ajustes.migrarVersion(this);
         Ajustes.sincronizarIni(this);
         backCallbackToken = Estilo.registrarBack(this, this::manejarBack);
@@ -269,9 +270,18 @@ public class LanzadorActivity extends Activity {
         }
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra("desde_juego", false)) {
+            cerrarIntro(true);
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         actividadVisible = true;
+        Ajustes.recargarDesdeIni(this);
         Estilo.pantallaCompleta(this);
         refrescarTextos();
         actualizarSeleccion();
@@ -292,6 +302,9 @@ public class LanzadorActivity extends Activity {
         Estilo.desregistrarBack(this, backCallbackToken);
         backCallbackToken = null;
         cerrarIntro(true);
+        if (isFinishing()) {
+            MusicaLanzador.parar();
+        }
         super.onDestroy();
     }
 

@@ -35,7 +35,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.17";
+    static final String VERSION = "1.0.18";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -300,6 +300,18 @@ final class Ajustes {
         return sb.length() > 0 ? sb.toString() : "Sin errores registrados.";
     }
 
+    private static String limpiarLineaIni(String s) {
+        if (s == null) return "";
+        return s.replace("\r", "").replace("\n", "");
+    }
+
+    private static int indiceDe(int[] arr, int val, int fallback) {
+        for (int i = 0; i < arr.length; i++) {
+            if (arr[i] == val) return i;
+        }
+        return fallback;
+    }
+
     static void migrarVersion(Context c) {
         String prev = prefs(c).getString(K_LAST_VERSION, "");
         if (!VERSION.equals(prev)) {
@@ -307,7 +319,8 @@ final class Ajustes {
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
                     .putInt(K_QUICK_LOAD, -1);
-            if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)) {
+            if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev)
+                    && !"1.0.16".equals(prev) && !"1.0.17".equals(prev)) {
                 ed.putBoolean(K_AUTO_BACKUP, false);
             }
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
@@ -315,11 +328,13 @@ final class Ajustes {
                     || "1.0.9".equals(prev) || "1.0.10".equals(prev)
                     || "1.0.11".equals(prev) || "1.0.12".equals(prev)
                     || "1.0.13".equals(prev) || "1.0.14".equals(prev)
-                    || "1.0.15".equals(prev) || "1.0.16".equals(prev);
+                    || "1.0.15".equals(prev) || "1.0.16".equals(prev)
+                    || "1.0.17".equals(prev);
             if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
                     && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
                     && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)
-                    && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)) {
+                    && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)
+                    && !"1.0.17".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
@@ -344,8 +359,9 @@ final class Ajustes {
         }
     }
 
-    static void sincronizarIni(Context c) {
+    static synchronized void sincronizarIni(Context c) {
         try {
+            SharedPreferences p = prefs(c);
             StringBuilder sb = new StringBuilder();
             sb.append("# Mardestrella v").append(VERSION).append('\n');
             sb.append("aspectMode=").append(aspectMode(c)).append('\n');
@@ -380,14 +396,146 @@ final class Ajustes {
             sb.append("ppBloomPct=").append(ppBloomPct(c)).append('\n');
             sb.append("timedHitAssist=").append(timedHitAssist(c)).append('\n');
             sb.append("stickDeadzonePct=").append(stickDeadzonePct(c)).append('\n');
-            int ql = pendingQuickLoad(c);
-            if (ql >= 0) {
-                sb.append("quickLoadSlot=").append(ql).append('\n');
-            }
+            // Claves compartidas entre Launcher (proceso principal) y JuegoActivity (:game)
+            sb.append("vibracion=").append(vibracion(c) ? 1 : 0).append('\n');
+            sb.append("fpsCounter=").append(fpsCounter(c) ? 1 : 0).append('\n');
+            sb.append("musicaLanzador=").append(musicaLanzador(c) ? 1 : 0).append('\n');
+            sb.append("bgmTrack=").append(bgmTrack(c)).append('\n');
+            sb.append("bsoUri=").append(limpiarLineaIni(bsoUri(c))).append('\n');
+            sb.append("turboKey=").append(turboKey(c)).append('\n');
+            sb.append("autoBackup=").append(autoBackup(c) ? 1 : 0).append('\n');
+            sb.append("stickSensPct=").append(stickSensPct(c)).append('\n');
+            sb.append("showHiddenAch=").append(mostrarLogrosOcultos(c) ? 1 : 0).append('\n');
+            sb.append("syncTreeUri=").append(limpiarLineaIni(syncTreeUri(c))).append('\n');
+            sb.append("syncTreeName=").append(limpiarLineaIni(syncTreeName(c))).append('\n');
+            sb.append("introVista=").append(introVista(c) ? 1 : 0).append('\n');
+            sb.append("profileApplied=").append(p.getBoolean(K_PROFILE_APPLIED, false) ? 1 : 0).append('\n');
+            sb.append("quickLoadSlot=").append(pendingQuickLoad(c)).append('\n');
+
+            byte[] data = sb.toString().getBytes(StandardCharsets.UTF_8);
             File out = archivoIni(c);
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            File tmp = new File(out.getParentFile(), "mardestrella.ini.tmp");
+            boolean renamed = false;
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(data);
+                fos.flush();
+                fos.getFD().sync();
             }
+            if (tmp.isFile()) {
+                renamed = tmp.renameTo(out);
+            }
+            if (!renamed) {
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(data);
+                    fos.flush();
+                    fos.getFD().sync();
+                }
+                if (tmp.exists()) tmp.delete();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** Recarga en la RAM del proceso actual solo las claves presentes en mardestrella.ini (sincronización entre procesos). */
+    static synchronized void recargarDesdeIni(Context c) {
+        try {
+            File f = archivoIni(c);
+            if (!f.isFile() || f.length() <= 0) return;
+            String raw = leerArchivo(f);
+            if (raw == null || raw.isEmpty()) return;
+
+            SharedPreferences.Editor ed = prefs(c).edit();
+            boolean changed = false;
+            for (String line : raw.split("\n")) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#") || t.startsWith(";") || t.startsWith("[")) continue;
+                int eq = t.indexOf('=');
+                if (eq <= 0) continue;
+                String k = t.substring(0, eq).trim();
+                String v = t.substring(eq + 1).trim();
+                boolean bv = "1".equals(v) || "true".equalsIgnoreCase(v);
+                switch (k) {
+                    case "aspectMode":
+                        ed.putInt(K_ASPECT, Math.max(0, Math.min(5, parseIntSafe(v))));
+                        changed = true;
+                        break;
+                    case "fovX100": {
+                        int idx = indiceDe(FOV_X100_VALS, parseIntSafe(v), -1);
+                        if (idx >= 0) { ed.putInt(K_FOV_IDX, idx); changed = true; }
+                        break;
+                    }
+                    case "hideCutsceneBars": ed.putBoolean(K_HIDE_BARS, bv); changed = true; break;
+                    case "ignoreSafeArea": ed.putBoolean(K_IGNORE_SAFE, bv); changed = true; break;
+                    case "pixelStretch": ed.putBoolean(K_STRETCH, bv); changed = true; break;
+                    case "targetFps": {
+                        int fps = parseIntSafe(v);
+                        ed.putInt(K_FPS, (fps == 30 || fps == 120) ? fps : 60);
+                        changed = true;
+                        break;
+                    }
+                    case "touchMode": ed.putInt(K_TOUCH, Math.max(0, Math.min(2, parseIntSafe(v)))); changed = true; break;
+                    case "padLayout": ed.putInt(K_PAD_LAYOUT, Math.max(0, Math.min(1, parseIntSafe(v)))); changed = true; break;
+                    case "visualFilter": ed.putInt(K_VISUAL_FILTER, Math.max(0, Math.min(FILTROS_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "crtEnabled": ed.putBoolean(K_CRT, bv); changed = true; break;
+                    case "ditherEnabled": ed.putBoolean(K_DITHER, bv); changed = true; break;
+                    case "upscalerMode": ed.putInt(K_UPSCALER, Math.max(0, Math.min(UPSCALER_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "sharpness": ed.putInt(K_SHARPNESS, Math.max(0, Math.min(INTENSIDAD_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "resScaleIdx": ed.putInt(K_RES_SCALE, 2); changed = true; break;
+                    case "turboMode": ed.putInt(K_TURBO, Math.max(0, Math.min(TURBO_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "damageMult": ed.putInt(K_DMG_MULT, Math.max(0, Math.min(DMG_MULT_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "xpMult": ed.putInt(K_XP_MULT, Math.max(0, Math.min(XP_MULT_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "goldMult": ed.putInt(K_GOLD_MULT, Math.max(0, Math.min(GOLD_MULT_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "godMode": ed.putBoolean(K_GOD_MODE, bv); changed = true; break;
+                    case "infiniteMp": ed.putBoolean(K_INF_MP, bv); changed = true; break;
+                    case "infiniteComboUlt": ed.putBoolean(K_INF_COMBO, bv); changed = true; break;
+                    case "volMaster": ed.putInt(K_VOL_MASTER, Math.max(0, Math.min(10, Math.round(parseIntSafe(v) / 10f)))); changed = true; break;
+                    case "volMusic": ed.putInt(K_VOL_MUSIC, Math.max(0, Math.min(10, Math.round(parseIntSafe(v) / 10f)))); changed = true; break;
+                    case "volSfx": ed.putInt(K_VOL_SFX, Math.max(0, Math.min(10, Math.round(parseIntSafe(v) / 10f)))); changed = true; break;
+                    case "volAmbience": ed.putInt(K_VOL_AMBIENCE, Math.max(0, Math.min(10, Math.round(parseIntSafe(v) / 10f)))); changed = true; break;
+                    case "brightness": ed.putInt(K_BRIGHTNESS, Math.max(0, Math.min(10, Math.round((parseIntSafe(v) - 50) / 10f)))); changed = true; break;
+                    case "gameLang": ed.putInt(K_LANGUAGE, Math.max(0, Math.min(2, parseIntSafe(v)))); changed = true; break;
+                    case "ppSaturation": {
+                        int idx = indiceDe(PP_SAT_VALS, parseIntSafe(v), -1);
+                        if (idx >= 0) { ed.putInt(K_PP_SAT, idx); changed = true; }
+                        break;
+                    }
+                    case "ppContrast": {
+                        int idx = indiceDe(PP_CON_VALS, parseIntSafe(v), -1);
+                        if (idx >= 0) { ed.putInt(K_PP_CON, idx); changed = true; }
+                        break;
+                    }
+                    case "ppBloomPct": {
+                        int idx = indiceDe(PP_BLOOM_VALS, parseIntSafe(v), -1);
+                        if (idx >= 0) { ed.putInt(K_PP_BLOOM, idx); changed = true; }
+                        break;
+                    }
+                    case "timedHitAssist": ed.putInt(K_TIMED_HIT, Math.max(0, Math.min(TIMED_HIT_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "stickDeadzonePct": {
+                        int idx = indiceDe(STICK_DZ_VALS, parseIntSafe(v), -1);
+                        if (idx >= 0) { ed.putInt(K_STICK_DZ, idx); changed = true; }
+                        break;
+                    }
+                    case "vibracion": ed.putBoolean(K_VIBRACION, bv); changed = true; break;
+                    case "fpsCounter": ed.putBoolean(K_FPS_COUNTER, bv); changed = true; break;
+                    case "musicaLanzador": ed.putBoolean(K_MUSICA, bv); changed = true; break;
+                    case "bgmTrack": ed.putInt(K_BGM_TRACK, Math.max(0, Math.min(BGM_TRACKS_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "bsoUri": ed.putString(K_BSO_URI, v); changed = true; break;
+                    case "turboKey": ed.putInt(K_TURBO_KEY, Math.max(0, Math.min(TURBO_KEY_ES.length - 1, parseIntSafe(v)))); changed = true; break;
+                    case "autoBackup": ed.putBoolean(K_AUTO_BACKUP, bv); changed = true; break;
+                    case "stickSensPct": {
+                        int idx = indiceDe(STICK_SENS_VALS, parseIntSafe(v), -1);
+                        if (idx >= 0) { ed.putInt(K_STICK_SENS, idx); changed = true; }
+                        break;
+                    }
+                    case "showHiddenAch": ed.putBoolean(K_SHOW_HIDDEN_ACH, bv); changed = true; break;
+                    case "syncTreeUri": ed.putString(K_SYNC_TREE_URI, v); changed = true; break;
+                    case "syncTreeName": ed.putString(K_SYNC_TREE_NAME, v); changed = true; break;
+                    case "introVista": ed.putBoolean(K_INTRO_VISTA, bv); changed = true; break;
+                    case "profileApplied": ed.putBoolean(K_PROFILE_APPLIED, bv); changed = true; break;
+                    case "quickLoadSlot": ed.putInt(K_QUICK_LOAD, Math.max(-1, Math.min(9, parseIntSafe(v)))); changed = true; break;
+                    default: break;
+                }
+            }
+            if (changed) ed.apply();
         } catch (Throwable ignored) {}
     }
 
@@ -466,13 +614,19 @@ final class Ajustes {
     static void setMusicaLanzador(Context c, boolean v) { putBool(c, K_MUSICA, v); }
 
     static String bsoUri(Context c) { return prefs(c).getString(K_BSO_URI, ""); }
-    static void setBsoUri(Context c, String v) { prefs(c).edit().putString(K_BSO_URI, v == null ? "" : v).apply(); }
+    static void setBsoUri(Context c, String v) {
+        prefs(c).edit().putString(K_BSO_URI, v == null ? "" : v).apply();
+        sincronizarIni(c);
+    }
 
     static int language(Context c) { return Math.max(0, Math.min(2, prefs(c).getInt(K_LANGUAGE, 0))); }
     static void setLanguage(Context c, int v) { putInt(c, K_LANGUAGE, Math.max(0, Math.min(2, v))); }
 
     static boolean introVista(Context c) { return prefs(c).getBoolean(K_INTRO_VISTA, false); }
-    static void setIntroVista(Context c, boolean v) { prefs(c).edit().putBoolean(K_INTRO_VISTA, v).apply(); }
+    static void setIntroVista(Context c, boolean v) {
+        prefs(c).edit().putBoolean(K_INTRO_VISTA, v).apply();
+        sincronizarIni(c);
+    }
 
     // Modo seguro eliminado: los hooks nativos se ejecutan siempre.
     static boolean safeMode(Context c) { return false; }
@@ -789,7 +943,10 @@ final class Ajustes {
 
     // Música del lanzador (0..4)
     static int bgmTrack(Context c) { return Math.max(0, Math.min(BGM_TRACKS_ES.length - 1, prefs(c).getInt(K_BGM_TRACK, 0))); }
-    static void setBgmTrack(Context c, int v) { prefs(c).edit().putInt(K_BGM_TRACK, Math.max(0, Math.min(BGM_TRACKS_ES.length - 1, v))).apply(); }
+    static void setBgmTrack(Context c, int v) {
+        prefs(c).edit().putInt(K_BGM_TRACK, Math.max(0, Math.min(BGM_TRACKS_ES.length - 1, v))).apply();
+        sincronizarIni(c);
+    }
 
     // Turbo & atajo
     static int turboMode(Context c) { return Math.max(0, Math.min(TURBO_ES.length - 1, prefs(c).getInt(K_TURBO, 0))); }
@@ -842,6 +999,7 @@ final class Ajustes {
                 if (target.exists()) target.delete();
                 if (tmp.renameTo(target)) {
                     prefs(c).edit().putLong(K_AUTO_BACKUP_TS, System.currentTimeMillis()).apply();
+                    sincronizarIni(c);
                     try {
                         if (!syncTreeUri(c).isEmpty()) {
                             guardarEnCarpetaSync(c);
@@ -865,6 +1023,7 @@ final class Ajustes {
                 .putString(K_SYNC_TREE_URI, uriStr == null ? "" : uriStr)
                 .putString(K_SYNC_TREE_NAME, displayName == null ? "" : displayName)
                 .apply();
+        sincronizarIni(c);
     }
 
     static int guardarEnCarpetaSync(Context c) {

@@ -80,6 +80,7 @@ public class OpcionesActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Ajustes.recargarDesdeIni(this);
         seccion = getIntent().getIntExtra(SECCION, 0);
         backCallbackToken = Estilo.registrarBack(this, this::manejarVolver);
 
@@ -169,6 +170,7 @@ public class OpcionesActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        Ajustes.recargarDesdeIni(this);
         Estilo.pantallaCompleta(this);
         MusicaLanzador.entrar(this);
     }

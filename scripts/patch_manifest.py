@@ -19,6 +19,8 @@ RES_XML_END_ELEMENT = 0x0103
 RES_XML_CDATA = 0x0104
 
 UTF8_FLAG = 0x00000100
+SORTED_FLAG = 0x00000001
+ATTR_PROCESS_RES_ID = 0x01010011
 TYPE_STRING = 0x03
 TYPE_INT_DEC = 0x10
 TYPE_INT_HEX = 0x11
@@ -94,6 +96,7 @@ class StringPool:
             return self.strings.index(s)
         except ValueError:
             self.strings.append(s)
+            self.flags &= ~SORTED_FLAG
             return len(self.strings) - 1
 
     def encode(self) -> bytes:
@@ -285,15 +288,29 @@ def patch_manifest_bytes(data: bytes) -> bytes:
     pos = 8 + sp_size
 
     # Optional resource ID map
-    res_map = b""
+    res_ids = []
     if pos < len(data):
         ctype, _, csize = struct.unpack_from("<HHI", data, pos)
         if ctype == RES_XML_RESOURCE_MAP_TYPE:
-            res_map = data[pos : pos + csize]
+            count = (csize - 8) // 4
+            if count > 0:
+                res_ids = list(struct.unpack_from(f"<{count}I", data, pos + 8))
             pos += csize
 
     prefix, root, suffix = parse_tree(data, pos)
     assert root is not None
+
+    def ensure_attr_res_id(attr_name: str, res_id: int) -> int:
+        for i, rid in enumerate(res_ids):
+            if rid == res_id:
+                return i
+        idx_new = len(sp.strings)
+        sp.strings.append(attr_name)
+        sp.flags &= ~SORTED_FLAG
+        while len(res_ids) < idx_new:
+            res_ids.append(0)
+        res_ids.append(res_id)
+        return idx_new
 
     def attr_val(node, target_name):
         for a in node.attrs:
@@ -307,6 +324,32 @@ def patch_manifest_bytes(data: bytes) -> bytes:
             a.raw_val = str_idx
             a.dtype = TYPE_STRING
             a.data = str_idx
+
+    def set_or_add_str_attr(node, attr_name: str, res_id: int, val_str_idx: int):
+        for a in node.attrs:
+            rid = res_ids[a.name] if a.name < len(res_ids) else 0
+            if rid == res_id or sp.get(a.name) == attr_name:
+                a.raw_val = val_str_idx
+                a.dtype = TYPE_STRING
+                a.data = val_str_idx
+                return
+        name_attr = attr_val(node, "name")
+        android_ns = name_attr.ns if name_attr is not None else 0xFFFFFFFF
+        idx_attr = ensure_attr_res_id(attr_name, res_id)
+        new_attr = Attr(android_ns, idx_attr, val_str_idx, 8, 0, TYPE_STRING, val_str_idx)
+        ins = len(node.attrs)
+        for i, a in enumerate(node.attrs):
+            rid = res_ids[a.name] if a.name < len(res_ids) else 0
+            if rid == 0 or rid > res_id:
+                ins = i
+                break
+        node.attrs.insert(ins, new_attr)
+        if node.id_idx > 0 and ins < node.id_idx:
+            node.id_idx += 1
+        if node.cls_idx > 0 and ins < node.cls_idx:
+            node.cls_idx += 1
+        if node.sty_idx > 0 and ins < node.sty_idx:
+            node.sty_idx += 1
 
     def set_attr_bool(node, target_name, val: bool):
         a = attr_val(node, target_name)
@@ -340,11 +383,13 @@ def patch_manifest_bytes(data: bytes) -> bytes:
         )
     ]
 
-    # Ensure new activity names exist in string pool
+    # Ensure process attribute resource ID and new strings exist in string pool
+    ensure_attr_res_id("process", ATTR_PROCESS_RES_ID)
     idx_lanzador = sp.ensure(ACT_LANZADOR)
     idx_juego = sp.ensure(ACT_JUEGO)
     idx_opciones = sp.ensure(ACT_OPCIONES)
     idx_backup = sp.ensure(ACT_BACKUP)
+    idx_game_proc = sp.ensure(":game")
 
     app_node = None
     for ch in root.children:
@@ -395,18 +440,19 @@ def patch_manifest_bytes(data: bytes) -> bytes:
     unity_act.children = [c for c in unity_act.children if not is_launcher_filter(c)]
     set_attr_bool(unity_act, "exported", False)
 
-    # 1. JuegoActivity: full clone of UnityPlayerActivity (with Unity meta-data, no launcher filter)
+    # 1. JuegoActivity: full clone of UnityPlayerActivity in isolated :game process
     juego_act = unity_act.clone()
     set_attr_str(juego_act, "name", idx_juego)
     set_attr_bool(juego_act, "exported", False)
+    set_or_add_str_attr(juego_act, "process", ATTR_PROCESS_RES_ID, idx_game_proc)
 
-    # 2. LanzadorActivity: clone attributes + attach launcher intent-filters
+    # 2. LanzadorActivity: clone attributes + attach launcher intent-filters (main process)
     lanz_act = unity_act.clone()
     lanz_act.children = [f.clone() for f in launcher_filters]
     set_attr_str(lanz_act, "name", idx_lanzador)
     set_attr_bool(lanz_act, "exported", True)
 
-    # 3. OpcionesActivity & BackupActivity: minimal landscape activity clones
+    # 3. OpcionesActivity & BackupActivity: minimal landscape activity clones (main process)
     def make_sub_activity(str_idx):
         n = unity_act.clone()
         n.children = []
@@ -422,6 +468,12 @@ def patch_manifest_bytes(data: bytes) -> bytes:
     app_node.children[idx + 1 : idx + 1] = [lanz_act, juego_act, opc_act, bkp_act]
 
     # Re-serialize whole AXML
+    res_map = (
+        struct.pack("<HHI", RES_XML_RESOURCE_MAP_TYPE, 8, 8 + len(res_ids) * 4)
+        + struct.pack(f"<{len(res_ids)}I", *res_ids)
+        if res_ids
+        else b""
+    )
     body = bytearray()
     body += sp.encode()
     body += res_map
