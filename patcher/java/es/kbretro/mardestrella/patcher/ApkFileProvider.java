@@ -26,7 +26,7 @@ public class ApkFileProvider extends ContentProvider {
     }
 
     public static Uri uriForPatchedApk(File apkFile) {
-        String name = (apkFile != null) ? apkFile.getName() : "Mardestrella-SeaOfStars.apk";
+        String name = (apkFile != null) ? apkFile.getName() : "Mardestrella.apk";
         return Uri.parse("content://" + AUTHORITY + "/patched/" + Uri.encode(name));
     }
 
@@ -44,13 +44,13 @@ public class ApkFileProvider extends ContentProvider {
             }
         }
 
-        // Respaldo: elegir el APK Mardestrella-SeaOfStars*.apk más reciente en patched/
+        // Respaldo: elegir el APK Mardestrella-*.apk más reciente en patched/
         File[] files = dir.listFiles();
         File newest = null;
         if (files != null) {
             for (File f : files) {
                 String n = f.getName();
-                if (f.isFile() && n.startsWith("Mardestrella-SeaOfStars") && n.endsWith(".apk")
+                if (f.isFile() && n.startsWith("Mardestrella-") && n.endsWith(".apk")
                         && f.length() > 10_000_000L) {
                     if (newest == null || f.lastModified() > newest.lastModified()) {
                         newest = f;

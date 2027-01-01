@@ -89,7 +89,7 @@ public class PatcherActivity extends Activity {
     }
 
     private File archivoPatched() {
-        return new File(carpetaPatched(), "Mardestrella-SeaOfStars-v" + VERSION + ".apk");
+        return new File(carpetaPatched(), "Mardestrella-v" + VERSION + ".apk");
     }
 
     private void limpiarCachesViejas() {
@@ -99,7 +99,7 @@ public class PatcherActivity extends Activity {
             if (files == null) return;
             for (File f : files) {
                 String n = f.getName();
-                if (n.startsWith("Mardestrella-SeaOfStars") && n.endsWith(".apk") && !n.equals(current.getName())) {
+                if (n.startsWith("Mardestrella-") && n.endsWith(".apk") && !n.equals(current.getName())) {
                     f.delete();
                 }
             }
@@ -647,7 +647,7 @@ public class PatcherActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/vnd.android.package-archive");
-        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-SeaOfStars-v" + VERSION + ".apk");
+        i.putExtra(Intent.EXTRA_TITLE, "Mardestrella-v" + VERSION + ".apk");
         startActivityForResult(i, REQ_EXPORT_APK);
     }
 
