@@ -35,7 +35,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.18";
+    static final String VERSION = "1.0.19";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -320,7 +320,8 @@ final class Ajustes {
                     .putBoolean(K_SAFE_MODE, false)
                     .putInt(K_QUICK_LOAD, -1);
             if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev)
-                    && !"1.0.16".equals(prev) && !"1.0.17".equals(prev)) {
+                    && !"1.0.16".equals(prev) && !"1.0.17".equals(prev)
+                    && !"1.0.18".equals(prev)) {
                 ed.putBoolean(K_AUTO_BACKUP, false);
             }
             boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
@@ -329,12 +330,12 @@ final class Ajustes {
                     || "1.0.11".equals(prev) || "1.0.12".equals(prev)
                     || "1.0.13".equals(prev) || "1.0.14".equals(prev)
                     || "1.0.15".equals(prev) || "1.0.16".equals(prev)
-                    || "1.0.17".equals(prev);
+                    || "1.0.17".equals(prev) || "1.0.18".equals(prev);
             if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
                     && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
                     && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)
                     && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)
-                    && !"1.0.17".equals(prev)) {
+                    && !"1.0.17".equals(prev) && !"1.0.18".equals(prev)) {
                 ed.putInt(K_PAD_LAYOUT, 0);
             }
             if (!conservar) {
