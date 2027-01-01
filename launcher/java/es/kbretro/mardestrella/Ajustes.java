@@ -975,7 +975,9 @@ final class Ajustes {
                 zipSavesRec(root, f, zos, count);
             } else if (n.endsWith(".sos")) {
                 String rel = root.toURI().relativize(f.toURI()).getPath();
-                zos.putNextEntry(new ZipEntry(rel));
+                ZipEntry ze = new ZipEntry(rel);
+                ze.setTime(f.lastModified()); // mismas partidas = mismo zip
+                zos.putNextEntry(ze);
                 try (FileInputStream fis = new FileInputStream(f)) {
                     int r;
                     while ((r = fis.read(buf)) > 0) zos.write(buf, 0, r);
@@ -997,6 +999,8 @@ final class Ajustes {
                 zipSavesRec(root, root, zos, count);
             }
             if (count[0] > 0) {
+                // Sin cambios no se rota, para no expulsar copias antiguas distintas
+                if (target.exists() && !mismoContenido(tmp, target)) rotarCopias(c);
                 if (target.exists()) target.delete();
                 if (tmp.renameTo(target)) {
                     prefs(c).edit().putLong(K_AUTO_BACKUP_TS, System.currentTimeMillis()).apply();
@@ -1132,9 +1136,64 @@ final class Ajustes {
         }
     }
 
-    static int restaurarAutoBackup(Context c) {
+    private static final int COPIAS_AUTO = 5;
+
+    private static File copiaAnterior(Context c, int n) {
+        return new File(carpetaDatos(c), "mardestrella_autobackup_" + n + ".zip");
+    }
+
+    private static void rotarCopias(Context c) {
+        copiaAnterior(c, COPIAS_AUTO - 1).delete();
+        for (int n = COPIAS_AUTO - 2; n >= 1; n--) {
+            copiaAnterior(c, n).renameTo(copiaAnterior(c, n + 1));
+        }
+        archivoAutoBackup(c).renameTo(copiaAnterior(c, 1));
+    }
+
+    private static boolean mismoContenido(File a, File b) {
+        if (a.length() != b.length()) return false;
+        try (InputStream x = new java.io.BufferedInputStream(new FileInputStream(a));
+             InputStream y = new java.io.BufferedInputStream(new FileInputStream(b))) {
+            int v;
+            do {
+                v = x.read();
+                if (v != y.read()) return false;
+            } while (v >= 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Copias disponibles, de la más reciente a la más antigua. */
+    static java.util.List<File> copiasAutomaticas(Context c) {
+        java.util.List<File> out = new java.util.ArrayList<>();
+        File actual = archivoAutoBackup(c);
+        if (actual.length() > 0) out.add(actual);
+        for (int n = 1; n < COPIAS_AUTO; n++) {
+            File f = copiaAnterior(c, n);
+            if (f.length() > 0) out.add(f);
+        }
+        File previa = new File(carpetaDatos(c), "mardestrella_antes_restaurar.zip");
+        if (previa.length() > 0) out.add(previa);
+        return out;
+    }
+
+    static int restaurarCopia(Context c, File elegida) {
         File root = carpetaDatos(c);
-        File src = archivoAutoBackup(c);
+        File src = new File(root, "mardestrella_restaurando.tmp");
+        try {
+            // Se aparta la elegida y se guarda lo actual, por si hay que deshacer
+            java.nio.file.Files.copy(elegida.toPath(), src.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            int[] actuales = { 0 };
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(
+                    new File(root, "mardestrella_antes_restaurar.zip")))) {
+                zipSavesRec(root, root, zos, actuales);
+            }
+        } catch (Exception e) {
+            return -1;
+        }
         if (!src.isFile() || src.length() <= 0) return 0;
         try (FileInputStream fis = new FileInputStream(src);
              ZipInputStream zis = new ZipInputStream(fis)) {
@@ -1157,6 +1216,8 @@ final class Ajustes {
             return count;
         } catch (Throwable ignored) {
             return -1;
+        } finally {
+            src.delete();
         }
     }
 

@@ -185,6 +185,16 @@ public class BackupActivity extends Activity {
             lista.add(btnSyncLoad);
         }
 
+        Button btnAuto = Estilo.boton(this, "🕘  Restaurar copia automática", false);
+        final int idxAuto = lista.size();
+        btnAuto.setOnClickListener(v -> {
+            filaIndice = idxAuto;
+            enfocarActual();
+            elegirCopia();
+        });
+        Estilo.foco(btnAuto, 8, () -> { filaIndice = idxAuto; scrollBotones.centrarSuave(btnAuto); });
+        lista.add(btnAuto);
+
         Button btnVolver = Estilo.boton(this, Idioma.t(this, "Volver"), false);
         final int idxVol = lista.size();
         btnVolver.setOnClickListener(v -> {
@@ -203,6 +213,30 @@ public class BackupActivity extends Activity {
         }
         if (filaIndice >= botones.length) filaIndice = botones.length - 1;
         if (filaIndice < 0) filaIndice = 0;
+    }
+
+    private void elegirCopia() {
+        final List<File> copias = Ajustes.copiasAutomaticas(this);
+        if (copias.isEmpty()) {
+            estado.setText("Todavía no hay copias automáticas.");
+            return;
+        }
+        java.text.DateFormat fmt = java.text.DateFormat.getDateTimeInstance();
+        String[] nombres = new String[copias.size()];
+        for (int i = 0; i < nombres.length; i++) {
+            File f = copias.get(i);
+            nombres[i] = fmt.format(new java.util.Date(f.lastModified()))
+                    + (f.getName().contains("antes_restaurar") ? " (antes de restaurar)" : "");
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Elige la copia a restaurar")
+                .setItems(nombres, (d, i) -> {
+                    int n = Ajustes.restaurarCopia(this, copias.get(i));
+                    estado.setText(n > 0 ? "Copia restaurada (" + n + " archivos)."
+                            : "No se pudo restaurar la copia.");
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     @Override protected void onResume() {
