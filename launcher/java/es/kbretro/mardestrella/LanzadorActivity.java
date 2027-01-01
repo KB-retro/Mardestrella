@@ -178,7 +178,11 @@ public class LanzadorActivity extends Activity {
         botones[ultimo].requestFocus();
 
         boolean desdeJuego = getIntent().getBooleanExtra("desde_juego", false);
-        if (savedInstanceState == null && !desdeJuego) {
+        int ranuraMenu = getIntent() != null ? getIntent().getIntExtra("recargar_ranura", -1) : -1;
+        if (ranuraMenu >= 0) {
+            getIntent().removeExtra("recargar_ranura");
+            handler.post(() -> lanzarRanuraDesdeMenu(ranuraMenu));
+        } else if (savedInstanceState == null && !desdeJuego) {
             iniciarIntro();
         }
     }
@@ -189,6 +193,24 @@ public class LanzadorActivity extends Activity {
         if (intent != null && intent.getBooleanExtra("desde_juego", false)) {
             cerrarIntro(true);
         }
+        int ranuraMenu = intent != null ? intent.getIntExtra("recargar_ranura", -1) : -1;
+        if (ranuraMenu >= 0) {
+            intent.removeExtra("recargar_ranura");
+            handler.post(() -> lanzarRanuraDesdeMenu(ranuraMenu));
+        }
+    }
+
+    /** Arranca el juego cargando la ranura elegida desde el menú rápido (nuevo proceso :game). */
+    private void lanzarRanuraDesdeMenu(int ranura) {
+        Ajustes.recargarDesdeIni(this);
+        Ajustes.setPendingQuickLoad(this, ranura);
+        Ajustes.iniciarTrace(this, "00: Lanzador (menú rápido) -> JuegoActivity ranura " + ranura);
+        MusicaLanzador.parar();
+        Intent juego = new Intent(this, JuegoActivity.class);
+        juego.putExtra("quick_load_slot", ranura);
+        juego.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(juego);
+        overridePendingTransition(0, 0);
     }
 
     @Override protected void onResume() {
