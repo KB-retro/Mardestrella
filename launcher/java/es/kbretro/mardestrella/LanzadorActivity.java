@@ -181,7 +181,7 @@ public class LanzadorActivity extends Activity {
         int ranuraMenu = getIntent() != null ? getIntent().getIntExtra("recargar_ranura", -1) : -1;
         if (ranuraMenu >= 0) {
             getIntent().removeExtra("recargar_ranura");
-            handler.post(() -> lanzarRanuraDesdeMenu(ranuraMenu));
+            handler.postDelayed(() -> lanzarRanuraDesdeMenu(ranuraMenu), 900L); // espera a que muera el proceso :game anterior
         } else if (savedInstanceState == null && !desdeJuego) {
             iniciarIntro();
         }
@@ -196,7 +196,7 @@ public class LanzadorActivity extends Activity {
         int ranuraMenu = intent != null ? intent.getIntExtra("recargar_ranura", -1) : -1;
         if (ranuraMenu >= 0) {
             intent.removeExtra("recargar_ranura");
-            handler.post(() -> lanzarRanuraDesdeMenu(ranuraMenu));
+            handler.postDelayed(() -> lanzarRanuraDesdeMenu(ranuraMenu), 900L); // espera a que muera el proceso :game anterior
         }
     }
 
