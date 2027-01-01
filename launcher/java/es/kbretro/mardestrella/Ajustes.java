@@ -655,8 +655,9 @@ final class Ajustes {
         }
     }
 
-    /** Busca el archivo de guardado de Sea of Stars para la ranura (0 = más reciente / autoguardado, 1..4 = ranura). */
+    /** Busca el archivo de guardado de Sea of Stars para la ranura (0 = más reciente / autoguardado, 1..3 = ranura). */
     static File buscarArchivoRanura(Context c, int slot1Based) {
+        if (slot1Based < 0 || slot1Based > 3) return null;
         java.util.List<File> found = new java.util.ArrayList<>();
         escanearSavesRec(carpetaDatos(c), 0, found);
         if (found.isEmpty()) {
@@ -672,16 +673,15 @@ final class Ajustes {
             }
             return newest;
         }
+        // El juego usa índices 0-based: ranura 1 -> SOS_SaveSlot0.sos.
+        // Solo se aceptan los nombres exactos de esa ranura para que dos
+        // ranuras no compartan archivo.
         int idx0 = slot1Based - 1;
         String p1 = "SOS_SaveSlot" + idx0 + ".sos";
         String p2 = "SOS_SaveSlot_" + idx0 + ".sos";
-        String p3 = "SOS_SaveSlot" + slot1Based + ".sos";
         for (File f : found) {
             String n = f.getName();
             if (n.equalsIgnoreCase(p1) || n.equalsIgnoreCase(p2)) return f;
-        }
-        for (File f : found) {
-            if (f.getName().equalsIgnoreCase(p3)) return f;
         }
         return null;
     }

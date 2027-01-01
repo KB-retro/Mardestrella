@@ -1425,7 +1425,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             if (guardar) MardestrellaBridge.quickSave(-1);
             else cargarDesdeTitulo(0);
         });
-        for (int s = 1; s <= 4; s++) {
+        for (int s = 1; s <= 3; s++) {
             final int slot1 = s;
             final boolean existe = Ajustes.buscarArchivoRanura(c, slot1) != null;
             String icono = guardar ? "💾  " : "📂  ";
