@@ -251,6 +251,30 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         finish();
     }
 
+    /**
+     * Cargar sobre una partida en marcha arrastra su estado (grupo, escenas), así que se
+     * reinicia el proceso :game y se carga desde el título con una instancia limpia.
+     */
+    private void cargarDesdeTitulo(int ranura) {
+        if (saliendoAlLauncher || saliendoApp) return;
+        saliendoApp = true;
+        detenerVibracion();
+        fpsLoopActivo = false;
+        if (filtroOverlay != null) filtroOverlay.detener();
+        uiHandler.removeCallbacks(iniciarBridgeDiferido);
+        Ajustes.setPendingQuickLoad(this, ranura);
+        Ajustes.sincronizarIni(this);
+        Ajustes.anotarTrace(this, "CLEAN_EXIT: reload slot " + ranura);
+        Intent i = new Intent(this, LanzadorActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        i.putExtra("desde_juego", true);
+        i.putExtra("recargar_ranura", ranura);
+        startActivity(i);
+        overridePendingTransition(0, 0);
+        finish();
+        uiHandler.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 250L);
+    }
+
     private void salirDelJuego() {
         if (saliendoApp) return;
         saliendoApp = true;
@@ -1399,7 +1423,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             }
             cerrarMenu();
             if (guardar) MardestrellaBridge.quickSave(-1);
-            else MardestrellaBridge.quickLoadInGame(0);
+            else cargarDesdeTitulo(0);
         });
         for (int s = 1; s <= 4; s++) {
             final int slot1 = s;
@@ -1412,7 +1436,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 }
                 cerrarMenu();
                 if (guardar) MardestrellaBridge.quickSave(slot1 - 1);
-                else MardestrellaBridge.quickLoadInGame(slot1);
+                else cargarDesdeTitulo(slot1);
             });
         }
         botonAccion(Idioma.t(c, "↩  Volver"), false, () -> {

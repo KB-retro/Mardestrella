@@ -550,6 +550,7 @@ std::atomic<void*> g_saveManager{nullptr};
 std::atomic<void*> g_titleSeqMgr{nullptr};
 std::atomic<bool> g_saveDataReady{false};
 std::atomic<int> g_titleReadyFrames{0};
+std::atomic<int> g_titleChoicesFrames{0}; // frames transcurridos desde que se mostraron las opciones del título
 
 uint8_t (*fnSaveMgrCanSave)(void* self, const void* method) = nullptr;
 uint8_t (*fnSaveMgrAutoSave)(void* self, const void* method) = nullptr;
@@ -1328,6 +1329,8 @@ void HookTitleSeqOnTitleLoaded(void* self, const void* method) {
         g_titleSeqMgr.store(self, std::memory_order_relaxed);
         g_titleSeqLoaded.store(true, std::memory_order_release);
         g_titleReadyFrames.store(0, std::memory_order_release);
+        g_titleChoicesShown.store(false, std::memory_order_release);
+        g_titleChoicesFrames.store(0, std::memory_order_release);
     }
     origTitleSeqOnTitleLoaded(self, method);
 }
@@ -1345,6 +1348,7 @@ void HookTitleSeqOnDestroy(void* self, const void* method) {
         g_titleChoicesShown.store(false, std::memory_order_release);
         g_titleScreen.store(nullptr, std::memory_order_relaxed);
         g_titleReadyFrames.store(0, std::memory_order_release);
+        g_titleChoicesFrames.store(0, std::memory_order_release);
     }
     origTitleSeqOnDestroy(self, method);
 }
@@ -1457,9 +1461,13 @@ void HookTitleMobileRefresh(void* self, const void* method) {
 void HookTitleMobileShowChoices(void* self, const void* method) {
     if (self) {
         g_titleScreen.store(self, std::memory_order_relaxed);
-        g_titleChoicesShown.store(true, std::memory_order_release);
     }
     origTitleMobileShowChoices(self, method);
+    if (self) {
+        // Marcar solo cuando las opciones ya están mostradas de verdad
+        g_titleChoicesFrames.store(0, std::memory_order_release);
+        g_titleChoicesShown.store(true, std::memory_order_release);
+    }
     HideTitleScreenButtons(self);
 }
 
@@ -1536,9 +1544,19 @@ void HookTitleScreenUpdate(void* self, const void* method) {
     const int pending = config::g.pendingQuickLoad.load(std::memory_order_acquire);
     if (pending < 0 || !g_saveDataReady.load(std::memory_order_acquire) || !g_titleSeqLoaded.load(std::memory_order_acquire)) return;
     const int frames = g_titleReadyFrames.fetch_add(1, std::memory_order_relaxed);
-    if (!g_titleChoicesShown.load(std::memory_order_acquire) && frames < 60) return;
+    const bool choicesShown = g_titleChoicesShown.load(std::memory_order_acquire);
+    // Solo cargar cuando el título ya mostró sus opciones y terminó la transición.
+    // Antes se disparaba por número de frames y podía empezar la carga con el
+    // título a medias (faltaban personajes, escenas no salían...).
+    if (!choicesShown) {
+        if (frames < 900) return; // respaldo (~15 s) si nunca se muestran las opciones
+    } else {
+        const int shownFrames = g_titleChoicesFrames.fetch_add(1, std::memory_order_relaxed);
+        if (shownFrames < 30) return; // margen para que asienten título y transiciones
+    }
     const int req = config::g.pendingQuickLoad.exchange(-1, std::memory_order_acq_rel);
     if (req >= 0) {
+        LOGI("TitleQuickLoad firing req=%d choices=%d frames=%d", req, choicesShown ? 1 : 0, frames);
         TriggerLoadSlot(req, self);
     }
 }
