@@ -1,5 +1,7 @@
 package es.kbretro.mardestrella;
 
+import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
@@ -10,9 +12,12 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.os.Bundle;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Reproductor continuo de música del lanzador (usa el tema del título extraído del APK por defecto, o pista personalizada). */
 final class MusicaLanzador {
@@ -30,7 +35,31 @@ final class MusicaLanzador {
     private static volatile int pcmGen = 0;
     private static volatile String pistaActual = "";
 
+    private static final Set<Activity> visibles = new HashSet<>();
+    private static boolean vigilando;
+
     private MusicaLanzador() {}
+
+    /** Para la música cuando no queda ninguna pantalla visible (pantalla apagada, Inicio...). */
+    private static void vigilar(Context c) {
+        if (!(c instanceof Activity)) return;
+        visibles.add((Activity) c);
+        if (vigilando) return;
+        vigilando = true;
+        ((Activity) c).getApplication().registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityStarted(Activity a) { visibles.add(a); }
+            @Override public void onActivityStopped(Activity a) {
+                visibles.remove(a);
+                // onResume vuelve a llamar a entrar() al regresar
+                if (visibles.isEmpty() && !a.isChangingConfigurations()) parar();
+            }
+            @Override public void onActivityDestroyed(Activity a) { visibles.remove(a); }
+            @Override public void onActivityCreated(Activity a, Bundle b) {}
+            @Override public void onActivityResumed(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+        });
+    }
 
     private static boolean existeAsset(Context c, String path) {
         try (AssetFileDescriptor afd = c.getAssets().openFd(path)) {
@@ -52,6 +81,7 @@ final class MusicaLanzador {
     }
 
     static synchronized void entrar(Context c) {
+        vigilar(c);
         if (c == null || !Ajustes.musicaLanzador(c)) {
             parar();
             return;
