@@ -703,6 +703,7 @@ public class OpcionesActivity extends Activity {
                         mostrar();
                         mostrarAviso(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
                     });
+                    botonAccion("📤  Compartir registro del último cierre", false, this::compartirRegistro);
                     botonAccion(Idioma.t(c, "★  Créditos"), false, () -> {
                         vistaSistema = 1;
                         filaIndice = 0;
@@ -720,6 +721,36 @@ public class OpcionesActivity extends Activity {
 
         enfocarFilaActual();
         if (filas != null) filas.post(this::enfocarFilaActual);
+    }
+
+    /** Envía como texto el error guardado, la traza y el logcat propio de la app. */
+    private void compartirRegistro() {
+        StringBuilder sb = new StringBuilder(Ajustes.resumenDiagnostico(this));
+        sb.append("\n\n--- logcat ---\n");
+        try {
+            // Una app solo ve sus propias líneas; incluye el proceso :game
+            Process p = new ProcessBuilder("logcat", "-d", "-b", "main,system,crash", "-t", "600")
+                    .redirectErrorStream(true).start();
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), "UTF-8"))) {
+                String linea;
+                while ((linea = r.readLine()) != null) sb.append(linea).append('\n');
+            }
+        } catch (Exception e) {
+            sb.append("No se pudo leer logcat: ").append(e);
+        }
+        // El Intent tiene un tamaño máximo: se conserva el principio y el final
+        String texto = sb.length() <= 90000 ? sb.toString()
+                : sb.substring(0, 15000) + "\n[...]\n" + sb.substring(sb.length() - 75000);
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_SUBJECT, "Registro de Mardestrella");
+        i.putExtra(Intent.EXTRA_TEXT, texto);
+        try {
+            startActivity(Intent.createChooser(i, "Compartir registro"));
+        } catch (Exception e) {
+            mostrarAviso("No hay ninguna app para compartir texto.");
+        }
     }
 
     private void enfocarFilaActual() {
