@@ -1889,6 +1889,7 @@ void HookMobileLateUpdate(void* self, const void* method) {
     if (!g_mainHooksInstalled.exchange(true)) {
         InstallRemainingHooksOnMainThread();
     }
+    config::g.gameFrames.fetch_add(1, std::memory_order_relaxed);
     ApplyFpsIfNeeded();
     ApplyUrpSettingsIfNeeded();
     ApplyTurboIfNeeded();

@@ -18,6 +18,7 @@ struct ModConfig {
     std::atomic<bool> ignoreSafeArea{true};
     std::atomic<bool> pixelStretch{true};
     std::atomic<int> targetFps{60};
+    std::atomic<int> gameFrames{0};   // fotogramas reales del juego (contador de FPS)
     // 0=Auto, 1=Siempre, 2=Desactivados
     std::atomic<int> touchMode{0};
     // Pixel-art visual filters & real URP scaling mode

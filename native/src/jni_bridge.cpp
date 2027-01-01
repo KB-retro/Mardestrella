@@ -182,6 +182,11 @@ Java_es_kbretro_mardestrella_MardestrellaBridge_nativeGetStatus(JNIEnv* env, jcl
     return env->NewStringUTF(st.c_str());
 }
 
+JNIEXPORT jint JNICALL
+Java_es_kbretro_mardestrella_MardestrellaBridge_nativeGetFrameCount(JNIEnv*, jclass) {
+    return config::g.gameFrames.load(std::memory_order_relaxed);
+}
+
 JNIEXPORT void JNICALL
 Java_es_kbretro_mardestrella_MardestrellaBridge_nativeSetQuickLoad(JNIEnv*, jclass, jint slot) {
     config::g.pendingQuickLoad.store(slot, std::memory_order_release);
