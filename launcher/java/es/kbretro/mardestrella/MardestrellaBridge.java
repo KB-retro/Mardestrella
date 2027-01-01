@@ -145,6 +145,12 @@ public final class MardestrellaBridge {
         try { nativeSetQuickLoad(slot); } catch (Throwable t) { Log.e(TAG, "Error en nativeSetQuickLoad", t); }
     }
 
+    /** Fotogramas que lleva dibujados el juego, o -1 si el mod nativo no está cargado. */
+    static int frameCount() {
+        if (!cargado) return -1;
+        try { return nativeGetFrameCount(); } catch (Throwable t) { return -1; }
+    }
+
     public static void quickSave(int slot) {
         if (!cargado) return;
         try { nativeQuickSave(slot); } catch (Throwable t) { Log.e(TAG, "Error en nativeQuickSave", t); }
@@ -203,6 +209,7 @@ public final class MardestrellaBridge {
             int brightness,
             int gameLang
     );
+    private static native int nativeGetFrameCount();
     private static native String nativeGetStatus();
     private static native String nativeGetGameStats();
     private static native String nativeGetAchievements();

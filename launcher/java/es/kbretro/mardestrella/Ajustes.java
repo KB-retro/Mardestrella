@@ -312,6 +312,11 @@ final class Ajustes {
         return fallback;
     }
 
+    private static int parche(String version) {
+        if (version == null || !version.startsWith("1.0.")) return -1;
+        try { return Integer.parseInt(version.substring(4)); } catch (NumberFormatException e) { return -1; }
+    }
+
     static void migrarVersion(Context c) {
         String prev = prefs(c).getString(K_LAST_VERSION, "");
         if (!VERSION.equals(prev)) {
@@ -319,24 +324,14 @@ final class Ajustes {
                     .putString(K_LAST_VERSION, VERSION)
                     .putBoolean(K_SAFE_MODE, false)
                     .putInt(K_QUICK_LOAD, -1);
-            if (!"1.0.14".equals(prev) && !"1.0.15".equals(prev)
-                    && !"1.0.16".equals(prev) && !"1.0.17".equals(prev)
-                    && !"1.0.18".equals(prev)) {
-                ed.putBoolean(K_AUTO_BACKUP, false);
-            }
-            boolean conservar = "1.0.5".equals(prev) || "1.0.6".equals(prev)
-                    || "1.0.7".equals(prev) || "1.0.8".equals(prev)
-                    || "1.0.9".equals(prev) || "1.0.10".equals(prev)
-                    || "1.0.11".equals(prev) || "1.0.12".equals(prev)
-                    || "1.0.13".equals(prev) || "1.0.14".equals(prev)
-                    || "1.0.15".equals(prev) || "1.0.16".equals(prev)
-                    || "1.0.17".equals(prev) || "1.0.18".equals(prev);
-            if (!"1.0.9".equals(prev) && !"1.0.10".equals(prev)
-                    && !"1.0.11".equals(prev) && !"1.0.12".equals(prev)
-                    && !"1.0.13".equals(prev) && !"1.0.14".equals(prev)
-                    && !"1.0.15".equals(prev) && !"1.0.16".equals(prev)
-                    && !"1.0.17".equals(prev) && !"1.0.18".equals(prev)) {
-                ed.putInt(K_PAD_LAYOUT, 0);
+            // Por número, para que cada versión nueva no vuelva a borrar los ajustes
+            final int n = parche(prev);
+            if (n < 14) ed.putBoolean(K_AUTO_BACKUP, false);
+            if (n < 9) ed.putInt(K_PAD_LAYOUT, 0);
+            final boolean conservar = n >= 5;
+            // Una sola vez: 60 FPS por defecto; después se respeta lo que se elija
+            if (!prefs(c).getBoolean("fps60_por_defecto", false)) {
+                ed.putInt(K_FPS, 60).putBoolean("fps60_por_defecto", true);
             }
             if (!conservar) {
                 ed.putInt(K_FOV_IDX, 3)
@@ -1261,14 +1256,14 @@ final class Ajustes {
 
         if (id.contains("rg477") || id.contains("rg406") || id.contains("rg405") || id.contains("rg353") || Math.abs(ar - (4f / 3f)) < 0.08f) {
             String nm = id.contains("rg477") ? "Anbernic RG477M (4:3)" : "Portátil 4:3";
-            return new PerfilConsola(nm, 1, 2, 120, true, 0);
+            return new PerfilConsola(nm, 1, 2, 60, true, 0);
         }
         if (id.contains("rgcube") || id.contains("rg cube") || id.contains("cube") || id.contains("rgb30") || Math.abs(ar - 1f) < 0.09f) {
             String nm = (id.contains("cube")) ? "Anbernic RG Cube (1:1)" : "Portátil 1:1";
             return new PerfilConsola(nm, 5, 2, 60, true, 0);
         }
         if (id.contains("odin2") || id.contains("odin 2") || id.contains("odin")) {
-            return new PerfilConsola("AYN Odin 2 (16:9)", 2, 2, 120, true, 0);
+            return new PerfilConsola("AYN Odin 2 (16:9)", 2, 2, 60, true, 0);
         }
         if (id.contains("retroid") || id.contains("rp4") || id.contains("rp5") || id.contains("rpmini")) {
             int am = id.contains("rpmini") ? 1 : 2;

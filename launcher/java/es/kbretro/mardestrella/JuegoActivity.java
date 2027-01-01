@@ -108,19 +108,24 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     // Contador FPS (Choreographer)
     private int frames = 0;
     private long lastFpsNs = 0L;
+    private int lastGameFrame = -1;
     private boolean fpsLoopActivo = false;
     private final Choreographer.FrameCallback fpsCb = new Choreographer.FrameCallback() {
         @Override public void doFrame(long frameTimeNanos) {
             if (!fpsLoopActivo) return;
-            frames++;
-            if (lastFpsNs == 0L) lastFpsNs = frameTimeNanos;
+            if (lastFpsNs == 0L) {
+                lastFpsNs = frameTimeNanos;
+                lastGameFrame = MardestrellaBridge.frameCount();
+            }
             long diff = frameTimeNanos - lastFpsNs;
             if (diff >= 500_000_000L) {
-                float fps = frames * 1_000_000_000f / diff;
-                frames = 0;
+                final int actual = MardestrellaBridge.frameCount();
+                final int dibujados = actual - lastGameFrame;
+                float fps = dibujados * 1_000_000_000f / diff;
+                lastGameFrame = actual;
                 lastFpsNs = frameTimeNanos;
                 if (txtFps != null) {
-                    txtFps.setText(Math.round(fps) + " FPS");
+                    txtFps.setText(dibujados > 0 ? Math.round(fps) + " FPS" : "-- FPS");
                 }
             }
             Choreographer.getInstance().postFrameCallback(this);
