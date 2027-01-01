@@ -177,8 +177,25 @@ public final class ApkZipPatcher {
         int lastPct = 2;
         int removedModFiles = 0;
 
+        // Icono propio; si algo falla se conserva el original del juego
+        IconPatcher.Result icons = null;
+        try {
+            Entry arsc = entryMap.get("resources.arsc");
+            if (arsc != null) {
+                icons = IconPatcher.patch(readEntryBytes(chIn, manifestEntry), readEntryBytes(chIn, arsc), n -> {
+                    Entry x = entryMap.get(n);
+                    return x == null ? null : readEntryBytes(chIn, x);
+                });
+            }
+        } catch (Throwable t) {
+            icons = null;
+        }
+
         for (Entry e : entries) {
             String name = e.name;
+            if (icons != null && ("resources.arsc".equals(name) || icons.files.containsKey(name))) {
+                continue;
+            }
             if (isOldSig(name)
                     || "AndroidManifest.xml".equals(name)
                     || name.equals(nextDexName)
@@ -207,6 +224,14 @@ public final class ApkZipPatcher {
         byte[] origManifest = readEntryBytes(chIn, manifestEntry);
         ManifestPatcher.Result mRes = ManifestPatcher.patchWithReport(origManifest);
         outCd.add(writeNewEntry(chOut, "AndroidManifest.xml", mRes.bytes, true));
+
+        if (icons != null) {
+            // resources.arsc debe ir sin comprimir y alineado (Android 11+)
+            outCd.add(writeNewEntry(chOut, "resources.arsc", icons.arsc, false));
+            for (Map.Entry<String, String> f : icons.files.entrySet()) {
+                outCd.add(writeNewEntry(chOut, f.getKey(), payload.readBytes(f.getValue()), false));
+            }
+        }
 
         outCd.add(writeNewEntry(chOut, nextDexName, payload.readBytes("classes5.dex"), true));
         outCd.add(writeNewEntry(chOut, "lib/arm64-v8a/libmardestrella.so", payload.readBytes("libmardestrella.so"), false));
