@@ -253,7 +253,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     /**
      * Cargar sobre una partida en marcha arrastra su estado (grupo, escenas), así que se
-     * reinicia el proceso :game y se carga desde el título con una instancia limpia.
+     * reinicia el proceso del juego y se carga desde el título.
      */
     private void cargarDesdeTitulo(int ranura) {
         if (saliendoAlLauncher || saliendoApp) return;
@@ -272,7 +272,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         startActivity(i);
         overridePendingTransition(0, 0);
         finish();
-        uiHandler.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 250L);
+        uiHandler.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 150L);
     }
 
     private void salirDelJuego() {
