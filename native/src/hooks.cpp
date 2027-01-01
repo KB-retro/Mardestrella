@@ -2245,6 +2245,37 @@ void SanitizeCoachmarkAction(void* self) {
     }
 }
 
+// El botón táctil "Atrás" escribe su etiqueta <sprite ...UI_Back> en textos que no la
+// interpretan. Se cambia por una flecha al asignar el texto, venga de donde venga.
+void (*origTmpTextAssign)(void* self, il2cpp::String* value, const void* method) = nullptr;
+void (*origUiTextAssign)(void* self, il2cpp::String* value, const void* method) = nullptr;
+
+il2cpp::String* ReplaceBackSprite(il2cpp::String* value) {
+    if (!value || !il2cpp::g.string_new) return value;
+    std::string txt = il2cpp::StringToUtf8(value);
+    if (txt.find('<') == std::string::npos) return value;
+    std::string low = txt;
+    for (char& ch : low) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    const size_t mark = low.find("ui_back");
+    if (mark == std::string::npos) return value;
+    const size_t open = low.rfind("<sprite", mark);
+    const size_t close = low.find('>', mark);
+    if (open == std::string::npos || close == std::string::npos) return value;
+    txt.replace(open, close - open + 1, "\xE2\x86\xA9");
+    il2cpp::String* result = il2cpp::g.string_new(txt.c_str());
+    return result ? result : value;
+}
+
+void HookTmpTextAssign(void* self, il2cpp::String* value, const void* method) {
+    origTmpTextAssign(self, ReplaceBackSprite(value), method);
+}
+
+void HookUiTextAssign(void* self, il2cpp::String* value, const void* method) {
+    origUiTextAssign(self, ReplaceBackSprite(value), method);
+}
+
 void HookCoachmarkInit(void* self, void* locId, void* player, uint8_t useUI, const void* method) {
     origCoachmarkInit(self, locId, player, useUI, method);
     SanitizeCoachmarkAction(self);
@@ -2644,6 +2675,10 @@ void InstallRemainingHooksOnMainThread() {
     if (auto* clsTmp = il2cpp::FindClass("TMPro", "TMP_Text")) {
         fnTmpGetText = reinterpret_cast<decltype(fnTmpGetText)>(il2cpp::FindMethodPtr(clsTmp, "get_text", 0));
         fnTmpSetText = reinterpret_cast<decltype(fnTmpSetText)>(il2cpp::FindMethodPtr(clsTmp, "set_text", 1));
+        HookFn(il2cpp::FindMethodPtr(clsTmp, "set_text", 1), HookTmpTextAssign, &origTmpTextAssign, "TMP_Text.set_text");
+    }
+    if (auto* clsText = il2cpp::FindClass("UnityEngine.UI", "Text")) {
+        HookFn(il2cpp::FindMethodPtr(clsText, "set_text", 1), HookUiTextAssign, &origUiTextAssign, "UI.Text.set_text");
     }
     if (auto* cls = il2cpp::FindClass("", "CoachmarkAction")) {
         g_hasCoachmarkText = il2cpp::FindFieldOffset(cls, "text", g_offCoachmarkText);
