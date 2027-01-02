@@ -78,7 +78,7 @@ public final class MardestrellaBridge {
         }
     }
 
-    /** Alterna temporalmente al aspecto original (sin tocar los ajustes guardados) para comparar en vista previa. */
+    /** Alterna temporalmente toda la pestaña Imagen al aspecto original (sin tocar ajustes guardados). */
     public static void previewOriginal(Context c, boolean original) {
         if (!cargado) return;
         if (!original) {
@@ -87,11 +87,11 @@ public final class MardestrellaBridge {
         }
         try {
             nativeApplyConfig(
-                    Ajustes.aspectMode(c),
-                    Ajustes.fovX100(c),
-                    Ajustes.hideCutsceneBars(c),
-                    Ajustes.ignoreSafeArea(c),
-                    Ajustes.pixelStretch(c),
+                    0,
+                    100,
+                    false,
+                    false,
+                    false,
                     Ajustes.targetFps(c),
                     Ajustes.touchMode(c),
                     0,
@@ -107,6 +107,14 @@ public final class MardestrellaBridge {
                     100,
                     Ajustes.timedHitAssist(c),
                     Ajustes.stickDeadzonePct(c)
+            );
+            nativeApplyGameOptions(
+                    Ajustes.volMaster(c),
+                    Ajustes.volMusic(c),
+                    Ajustes.volSfx(c),
+                    Ajustes.volAmbience(c),
+                    100,
+                    Ajustes.language(c)
             );
         } catch (Throwable t) {
             Log.e(TAG, "Error en previewOriginal", t);
