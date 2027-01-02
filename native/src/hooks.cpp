@@ -131,7 +131,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.40 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.41 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -231,6 +231,8 @@ std::size_t g_offRtbsFilterMode = 0;
 bool g_hasRtbsFilterMode = false;
 void (*fnRtbsClear)(void* self, void* cmd, const void* method) = nullptr;
 void (*origRtbsInit)(void* self, void* cmd, const void* method) = nullptr;
+void (*origRtbsSetCameraSettings)(void* self, void* cmd, void* desc, int32_t filterMode, const void* method) = nullptr;
+std::atomic<int32_t> g_lastAppliedRtbsFilter{-1};
 
 // EclipseDeferredRenderer / EclipseFinalBlitPass: pase final real de Sea of Stars
 std::size_t g_offEclipseColorBufSys = 0;
@@ -239,6 +241,7 @@ void (*origEclipseSetup)(void* self, void* context, void* renderingData, const v
 void (*origEclipseFinish)(void* self, void* cmd, const void* method) = nullptr;
 void (*origEclipseFinalBlitExecute)(void* self, void* context, void* renderingData, const void* method) = nullptr;
 void (*origEclipseFinalBlitExecNew)(void* self, void* context, void* renderingData, const void* method) = nullptr;
+void (*origEclipseFinalBlitExecutePass)(void* renderingData, void* cameraTarget, void* source, int32_t shaderPass, const void* method) = nullptr;
 
 // RenderingData.cameraData.upscaleMethod (offsets de struct IL2CPP: restar cabecera de 16 bytes)
 std::size_t g_offRdCameraData = 0;
@@ -246,6 +249,7 @@ bool g_hasRdCameraData = false;
 std::size_t g_offCdUpscaleMethod = 0;
 bool g_hasCdUpscaleMethod = false;
 std::atomic<int> g_lastLoggedUpscale{-1};
+std::atomic<int32_t> g_lastLoggedExecPass{-1};
 
 // Resolved URP camera AA methods (FXAA / SMAA High for HD smoothing)
 void* (*fnGetCamData)(void* cam, const void* method) = nullptr;
@@ -2040,6 +2044,13 @@ void HookRtbsInit(void* self, void* cmd, const void* method) {
     origRtbsInit(self, cmd, method);
 }
 
+void HookRtbsSetCameraSettings(void* self, void* cmd, void* desc, int32_t filterMode, const void* method) {
+    (void)filterMode;
+    const int32_t want = PfFinalFilterMode();
+    g_lastAppliedRtbsFilter.store(want, std::memory_order_relaxed);
+    origRtbsSetCameraSettings(self, cmd, desc, want, method);
+}
+
 void HookEclipseSetup(void* self, void* context, void* renderingData, const void* method) {
     ForceCameraDataUpscale(renderingData);
     origEclipseSetup(self, context, renderingData, method);
@@ -2056,7 +2067,7 @@ void HookEclipseFinish(void* self, void* cmd, const void* method) {
     if (self && cmd && g_hasEclipseColorBufSys && g_hasRtbsFilterMode && fnRtbsClear) {
         void* cbs = FieldAt<void*>(self, g_offEclipseColorBufSys);
         const int32_t want = PfFinalFilterMode();
-        if (cbs && FieldAt<int32_t>(cbs, g_offRtbsFilterMode) != want) {
+        if (cbs && g_lastAppliedRtbsFilter.exchange(want, std::memory_order_relaxed) != want) {
             FieldAt<int32_t>(cbs, g_offRtbsFilterMode) = want;
             fnRtbsClear(cbs, cmd, nullptr);
         }
@@ -2076,6 +2087,16 @@ void HookEclipseFinalBlitExecute(void* self, void* context, void* renderingData,
 void HookEclipseFinalBlitExecNew(void* self, void* context, void* renderingData, const void* method) {
     ForceCameraDataUpscale(renderingData);
     origEclipseFinalBlitExecNew(self, context, renderingData, method);
+}
+
+void HookEclipseFinalBlitExecutePass(void* renderingData, void* cameraTarget, void* source, int32_t shaderPass, const void* method) {
+    ForceCameraDataUpscale(renderingData);
+    const int32_t want = PfWantedUpscaleMethod();
+    if (g_lastLoggedExecPass.exchange(want, std::memory_order_relaxed) != want) {
+        LOGI("EclipseFinalBlitPass.ExecutePass: origPass=%d -> forcedPass=%d (upscalerMode=%d filterMode=%d)",
+             shaderPass, want, config::g.upscalerMode.load(std::memory_order_relaxed), PfFinalFilterMode());
+    }
+    origEclipseFinalBlitExecutePass(renderingData, cameraTarget, source, want, method);
 }
 
 Vec2Int HookPpcOffscreenRTSize(void* self, const void* method) {
@@ -2707,6 +2728,7 @@ void InstallRemainingHooksOnMainThread() {
         g_hasRtbsFilterMode = il2cpp::FindFieldOffset(clsRtbs, "m_FilterMode", g_offRtbsFilterMode);
         fnRtbsClear = reinterpret_cast<decltype(fnRtbsClear)>(il2cpp::FindMethodPtr(clsRtbs, "Clear", 1));
         HookFn(il2cpp::FindMethodPtr(clsRtbs, "Initialize", 1), HookRtbsInit, &origRtbsInit, "RenderTargetBufferSystem.Initialize");
+        HookFn(il2cpp::FindMethodPtr(clsRtbs, "SetCameraSettings", 3), HookRtbsSetCameraSettings, &origRtbsSetCameraSettings, "RenderTargetBufferSystem.SetCameraSettings");
     }
     if (auto* clsRd = il2cpp::FindClass("UnityEngine.Rendering.Universal", "RenderingData")) {
         g_hasRdCameraData = il2cpp::FindFieldOffset(clsRd, "cameraData", g_offRdCameraData);
@@ -2722,12 +2744,15 @@ void InstallRemainingHooksOnMainThread() {
     if (auto* clsEfb = il2cpp::FindClass("UnityEngine.Rendering.Universal.Internal", "EclipseFinalBlitPass")) {
         HookFn(il2cpp::FindMethodPtr(clsEfb, "Execute", 2), HookEclipseFinalBlitExecute, &origEclipseFinalBlitExecute, "EclipseFinalBlitPass.Execute");
         HookFn(il2cpp::FindMethodPtr(clsEfb, "ExecuteNewCode", 2), HookEclipseFinalBlitExecNew, &origEclipseFinalBlitExecNew, "EclipseFinalBlitPass.ExecuteNewCode");
+        HookFn(il2cpp::FindMethodPtr(clsEfb, "ExecutePass", 4), HookEclipseFinalBlitExecutePass, &origEclipseFinalBlitExecutePass, "EclipseFinalBlitPass.ExecutePass");
     }
-    LOGI("Eclipse upscale resolved: urpGetUpscale=%d ppcFinalFilter=%d rtbsInit=%d rtbsFilter=%d rtbsClear=%d eclipseSetup=%d eclipseFinish=%d eclipseCbs=%d eclipseFinalBlit=%d eclipseExecNew=%d rdCamData=%d(%zu) cdUpscale=%d(%zu)",
+    LOGI("Eclipse upscale resolved: urpGetUpscale=%d ppcFinalFilter=%d rtbsInit=%d rtbsSetCam=%d rtbsFilter=%d rtbsClear=%d eclipseSetup=%d eclipseFinish=%d eclipseCbs=%d eclipseFinalBlit=%d eclipseExecNew=%d eclipseExecPass=%d rdCamData=%d(%zu) cdUpscale=%d(%zu)",
          origUrpGetUpscaleMethod ? 1 : 0, origPpcGetFinalBlitFilter ? 1 : 0,
-         origRtbsInit ? 1 : 0, g_hasRtbsFilterMode ? 1 : 0, fnRtbsClear ? 1 : 0,
+         origRtbsInit ? 1 : 0, origRtbsSetCameraSettings ? 1 : 0,
+         g_hasRtbsFilterMode ? 1 : 0, fnRtbsClear ? 1 : 0,
          origEclipseSetup ? 1 : 0, origEclipseFinish ? 1 : 0, g_hasEclipseColorBufSys ? 1 : 0,
          origEclipseFinalBlitExecute ? 1 : 0, origEclipseFinalBlitExecNew ? 1 : 0,
+         origEclipseFinalBlitExecutePass ? 1 : 0,
          g_hasRdCameraData ? 1 : 0, g_offRdCameraData,
          g_hasCdUpscaleMethod ? 1 : 0, g_offCdUpscaleMethod);
     if (auto* clsExt = il2cpp::FindClass("UnityEngine.Rendering.Universal", "CameraExtensions")) {
@@ -3185,6 +3210,7 @@ std::string Status() {
         << " up=" << config::g.upscalerMode.load(std::memory_order_relaxed)
         << " ff=" << PfFinalFilterMode()
         << " ffHook=" << (origEclipseFinalBlitExecute ? 1 : 0)
+        << " ffPass=" << (origEclipseFinalBlitExecutePass ? 1 : 0)
         << " turbo=" << config::g.turboMode.load(std::memory_order_relaxed);
     return oss.str();
 }

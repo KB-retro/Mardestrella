@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to attach assets to (e.g. v1.0.40)'
+        description: 'Release tag to attach assets to (e.g. v1.0.41)'
         required: true
-        default: 'v1.0.40'
+        default: 'v1.0.41'
 
 permissions:
   contents: write
