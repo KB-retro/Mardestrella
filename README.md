@@ -10,7 +10,7 @@ Mod nativo **ARM64 (`libil2cpp.so`)**, **Lanzador propio** con temática del sol
 
 ## Instalación directa en Android / RG477M / Odin 2 (sin PC)
 
-1. Descarga **`Mardestrella-Patcher-v1.0.1.apk`** desde la pestaña **Releases**.
+1. Descarga **`Mardestrella-Patcher-v*.apk`** desde la pestaña **Releases**.
 2. Instálalo y ábrelo en tu dispositivo.
 3. Pulsa **Parchear Sea of Stars instalado** (o **Seleccionar APK de Sea of Stars (.apk)**).
    - La app limpia automáticamente mods/popups de terceros (como APKVision o menús flotantes), extrae la música del título desde el propio APK (100% BYO, Wwise `.wem` → `.ogg`), parchea el manifiesto binario, inyecta el lanzador y `libmardestrella.so`, alinea a **16 KB**, firma con esquema **v2/v3** y abre el instalador de Android.
@@ -19,18 +19,18 @@ Mod nativo **ARM64 (`libil2cpp.so`)**, **Lanzador propio** con temática del sol
 
 ## Características principales
 
-- **4:3 reales y cualquier relación de aspecto** (RG477M 4:3, Odin 2 Portal 16:9, 16:10, 3:2 o modo automático), desbloqueando `minReferenceAspectRatio` en `MobileResolutionManager` / `ResolutionController` y ajustando `PixelPerfectCamera` + `Camera.orthographicSize` + `UIResolutionController` sin deformar el pixel art ni añadir bandas negras.
+- **4:3 reales, 1:1 y cualquier relación de aspecto** (RG477M 4:3, RG Cube 1:1 (Cuadrado), Odin 2 Portal 16:9, 16:10, 3:2 o modo automático), desbloqueando `minReferenceAspectRatio` en `MobileResolutionManager` / `ResolutionController` y ajustando `PixelPerfectCamera` + `Camera.orthographicSize` + `UIResolutionController` sin deformar el pixel art ni añadir bandas negras.
 - **Zoom / FOV ajustable** (`1.0×` a `2.0×`) manteniendo el tamaño legible del HUD.
 - **Barras negras de cinemática:** opción para ocultarlas o mostrarlas (`CutsceneBars`).
 - **Ignorar Safe Area:** aprovechamiento total de la pantalla sin recortes ni márgenes innecesarios.
-- **Escalado Pixel-Perfect:** selector entre **Nítido** (fiel) o **Estirar**.
+- **Escalado Pixel-Perfect:** ajuste de pantalla (**Escala entera (Bordes)** / **Llenar pantalla**) y filtrado (**Pixel-AA / Píxel Puro / Suave**).
 - **Frecuencia objetivo:** `30 / 60 / 120 FPS` (`Application.targetFrameRate`).
 - **Controles táctiles para portátiles:** selector `Auto / Siempre / Desactivados` (`InGameTouchUI`) + ocultado automático del botón flotante `⚙`.
 - **Limpiador automático de mods de terceros:** `Mardestrella Patcher` elimina componentes de manifiesto, permisos de overlay (`SYSTEM_ALERT_WINDOW`), assets (`AVConfig.json`, etc.) y librerías de menús mod externos presentes en repacks.
 - **Arreglo de arranque directo (`UnityPlayer`):** `JuegoActivity` aloja directamente `com.unity3d.player.UnityPlayer` implementando `IUnityPlayerLifecycleEvents` (omitiendo wrappers `UnityPlayerActivity` modificados por terceros).
 - **Lanzador y Menú Rápido (estilo *País Coronario*):**
   - Arte exclusivo en 16:9 y 4:3, marcos tallados 9-slice, iconos con transparencia limpia y efectos ambientales de luz y estrellas.
-  - Mismo orden de secciones: **Juego → Sistema → Imagen → Controles → Créditos**.
+  - Mismo orden de secciones: **Juego → Imagen → Audio → Controles → Extras → Logros → Sistema**.
   - Menú rápido en partida (**Atrás** o botón flotante `⚙`) con aplicación **en vivo** (JNI → `libmardestrella.so`).
   - Música de fondo continua extraída directamente de tu APK (`.wem` → `.ogg` en el parcheador, con opción de pista personalizada), vídeo de intro, contador de FPS (`Choreographer`), idioma (ES/EN), vibración y copias de seguridad `.zip` (SAF).
 - **Resolución dinámica de símbolos IL2CPP:** `libmardestrella.so` resuelve `il2cpp_*` con `dlsym` (sin RVAs fijos).
@@ -38,7 +38,7 @@ Mod nativo **ARM64 (`libil2cpp.so`)**, **Lanzador propio** con temática del sol
 ## Compilar desde código fuente
 
 ```bash
-# Compila libmardestrella.so, classes5.dex y build/Mardestrella-Patcher-v1.0.1.apk
+# Compila libmardestrella.so, classes5.dex y build/Mardestrella-Patcher-v*.apk
 bash scripts/build_all.sh
 
 # Alternativa CLI en PC:

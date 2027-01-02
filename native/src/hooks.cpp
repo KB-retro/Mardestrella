@@ -68,10 +68,6 @@ std::mutex g_stateMutex;
 // Native crash handler & trace storage (async-signal-safe)
 char g_crashLogPath[512] = {};
 char g_traceLogPath[512] = {};
-struct sigaction g_prevSigSegv{};
-struct sigaction g_prevSigBus{};
-struct sigaction g_prevSigIll{};
-struct sigaction g_prevSigAbrt{};
 
 void AppendNativeTrace(const char* msg) {
     if (g_traceLogPath[0] == '\0' || !msg) return;
@@ -187,16 +183,10 @@ void InstallCrashHandlerSignals() {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
 
-    auto installOne = [&](int sig, struct sigaction* saved) {
-        struct sigaction prev{};
-        if (sigaction(sig, &sa, &prev) == 0 && prev.sa_sigaction != CrashSignalHandler && saved) {
-            *saved = prev;
-        }
-    };
-    installOne(SIGSEGV, &g_prevSigSegv);
-    installOne(SIGBUS, &g_prevSigBus);
-    installOne(SIGILL, &g_prevSigIll);
-    installOne(SIGABRT, &g_prevSigAbrt);
+    sigaction(SIGSEGV, &sa, nullptr);
+    sigaction(SIGBUS, &sa, nullptr);
+    sigaction(SIGILL, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
 }
 
 // Resolved Unity icalls
@@ -514,28 +504,28 @@ void PfSetTextureFilter(void* texture, int mode) {
     fnTextureSetFilterMode(texture, mode, nullptr);
 }
 
-void PfWriteFilterByte(void* obj, std::size_t off, bool present, bool pointIsOne) {
+void PfWriteFilterInt(void* obj, std::size_t off, bool present, bool pointIsOne) {
     if (!obj || !present) return;
     const bool point = PfPointWanted();
-    const uint8_t val = pointIsOne ? (point ? 1 : 0) : (point ? 0 : 1);
-    uint8_t& f = FieldAt<uint8_t>(obj, off);
+    const int32_t val = pointIsOne ? (point ? 1 : 0) : (point ? 0 : 1);
+    int32_t& f = FieldAt<int32_t>(obj, off);
     if (f != val) f = val;
 }
 
 // PixelPerfectCamera: m_FilterMode (0=RetroAA, 1=Point) y, si existe, m_UpscaleFilter (0=Point, 1=Bilinear).
 void ApplyPixelPerfectFilterToPpc(void* ppc) {
     if (!ppc || !IsUnityObjectAlive(ppc)) return;
-    PfWriteFilterByte(ppc, g_offPpcFilterMode, g_hasPpcFilterMode, true);
-    PfWriteFilterByte(ppc, g_offPpcUpscaleFilter, g_hasPpcUpscaleFilter, false);
+    PfWriteFilterInt(ppc, g_offPpcFilterMode, g_hasPpcFilterMode, true);
+    PfWriteFilterInt(ppc, g_offPpcUpscaleFilter, g_hasPpcUpscaleFilter, false);
 }
 
 // SosPixelPerfectCamera / CameraResolutionController: campos candidatos con semántica FilterMode (0=Point, 1=Bilinear).
 void ApplyAuxPpcFilter(void* obj) {
     if (!obj || !il2cpp::g.object_get_class) return;
     if (g_clsSosPpc && il2cpp::IsInstanceOf(obj, g_clsSosPpc)) {
-        PfWriteFilterByte(obj, g_offSosFilterMode, g_hasSosFilterMode, false);
+        PfWriteFilterInt(obj, g_offSosFilterMode, g_hasSosFilterMode, false);
     } else if (g_clsCamResCtrl && il2cpp::IsInstanceOf(obj, g_clsCamResCtrl)) {
-        PfWriteFilterByte(obj, g_offCamResFilterMode, g_hasCamResFilterMode, false);
+        PfWriteFilterInt(obj, g_offCamResFilterMode, g_hasCamResFilterMode, false);
     }
 }
 
@@ -572,13 +562,15 @@ void ApplyUrpSettingsIfNeeded() {
     if (fnUrpSetMsaa) {
         fnUrpSetMsaa(rp, msaa, nullptr);
     }
-    if (IsUnityObjectAlive(cam) && fnGetCamData) {
-        void* uacd = fnGetCamData(cam, nullptr);
-        if (IsUnityObjectAlive(uacd)) {
-            if (fnCamSetAA) fnCamSetAA(uacd, aaMode, nullptr);
-            if (fnCamSetAAQuality) fnCamSetAAQuality(uacd, aaQual, nullptr);
-            g_lastAppliedCam = cam;
+    if (IsUnityObjectAlive(cam)) {
+        if (fnGetCamData) {
+            void* uacd = fnGetCamData(cam, nullptr);
+            if (IsUnityObjectAlive(uacd)) {
+                if (fnCamSetAA) fnCamSetAA(uacd, aaMode, nullptr);
+                if (fnCamSetAAQuality) fnCamSetAAQuality(uacd, aaQual, nullptr);
+            }
         }
+        g_lastAppliedCam = cam;
     }
     ApplyPixelPerfectFilterToPpc(g_gamePpc.load(std::memory_order_relaxed));
     LOGI("Applied URP settings: scale=1.00 urpFilter=%d upscaler=%d (point=%d) msaa=%d aa=%d/%d",

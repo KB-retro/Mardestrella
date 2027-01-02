@@ -55,7 +55,7 @@ final class Ajustes {
     private static final String K_INTRO_VISTA     = "intro_vista";
     private static final String K_SAFE_MODE       = "safe_mode";
     private static final String K_LAST_VERSION    = "last_version";
-    private static final String K_QUICK_LOAD      = "pending_quick_load"; // -1=ninguno, 0=última/auto, 1..4=ranura
+    private static final String K_QUICK_LOAD      = "pending_quick_load"; // -1=ninguno, 0=última/auto, 1..3=ranura
     private static final String K_PROFILE_APPLIED = "profile_applied";
 
     // v1.0.10: Turbo, Auto-backup y Trucos opcionales
@@ -95,9 +95,9 @@ final class Ajustes {
 
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
     private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..14
-    private static final String K_CRT             = "crt_enabled";
-    private static final String K_DITHER          = "dither_enabled";
-    private static final String K_UPSCALER        = "upscaler_mode";      // 0..4
+    private static final String K_CRT             = "crt_enabled";        // kept for JNI/INI compatibility
+    private static final String K_DITHER          = "dither_enabled";     // kept for JNI/INI compatibility
+    private static final String K_UPSCALER        = "upscaler_mode";      // 0..2 (Pixel-AA / Píxel Puro / Suave)
     private static final String K_SHARPNESS       = "sharpness";          // 0=Suave, 1=Media, 2=Alta (intensidad filtro)
     private static final String K_RES_SCALE       = "res_scale";          // kept for JNI signature stability
 
@@ -147,7 +147,7 @@ final class Ajustes {
     static final String[] PERFIL_VISUAL_ES = {
             "Personalizado",
             "Original",
-            "Retro CRT 4:3",
+            "Retro CRT",
             "OLED Vívido",
             "Suave / Ilustración",
             "Portátil LCD"
@@ -1392,16 +1392,14 @@ final class Ajustes {
         int f = visualFilter(c);
         int u = upscalerMode(c);
         int s = sharpness(c);
-        boolean crt = crtEnabled(c);
-        boolean dither = ditherEnabled(c);
         int sat = ppSaturationIdx(c);
         int con = ppContrastIdx(c);
         int bloom = ppBloomIdx(c);
-        if (f == 0 && u == 0 && s == 1 && !crt && !dither && sat == 2 && con == 2 && bloom == 2) return 1;
-        if (f == 2 && u == 0 && s == 1 && crt && !dither && sat == 3 && con == 3 && bloom == 2) return 2;
-        if (f == 12 && u == 0 && s == 1 && !crt && !dither && sat == 4 && con == 4 && bloom == 3) return 3;
-        if (f == 7 && u == 2 && s == 1 && !crt && !dither && sat == 3 && con == 2 && bloom == 2) return 4;
-        if (f == 3 && u == 1 && s == 1 && !crt && !dither && sat == 2 && con == 3 && bloom == 2) return 5;
+        if (f == 0 && u == 0 && s == 1 && sat == 2 && con == 2 && bloom == 2) return 1;
+        if (f == 2 && u == 0 && s == 1 && sat == 3 && con == 3 && bloom == 2) return 2;
+        if (f == 12 && u == 0 && s == 1 && sat == 4 && con == 4 && bloom == 3) return 3;
+        if (f == 7 && u == 2 && s == 1 && sat == 3 && con == 2 && bloom == 2) return 4;
+        if (f == 3 && u == 1 && s == 1 && sat == 2 && con == 3 && bloom == 2) return 5;
         return 0;
     }
 
@@ -1410,27 +1408,22 @@ final class Ajustes {
         switch (preset) {
             case 1: // Original
                 ed.putInt(K_VISUAL_FILTER, 0).putInt(K_UPSCALER, 0).putInt(K_SHARPNESS, 1)
-                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
                         .putInt(K_PP_SAT, 2).putInt(K_PP_CON, 2).putInt(K_PP_BLOOM, 2);
                 break;
-            case 2: // Retro CRT 4:3
+            case 2: // Retro CRT
                 ed.putInt(K_VISUAL_FILTER, 2).putInt(K_UPSCALER, 0).putInt(K_SHARPNESS, 1)
-                        .putBoolean(K_CRT, true).putBoolean(K_DITHER, false)
                         .putInt(K_PP_SAT, 3).putInt(K_PP_CON, 3).putInt(K_PP_BLOOM, 2);
                 break;
             case 3: // OLED Vívido
                 ed.putInt(K_VISUAL_FILTER, 12).putInt(K_UPSCALER, 0).putInt(K_SHARPNESS, 1)
-                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
                         .putInt(K_PP_SAT, 4).putInt(K_PP_CON, 4).putInt(K_PP_BLOOM, 3);
                 break;
             case 4: // Suave / Ilustración
                 ed.putInt(K_VISUAL_FILTER, 7).putInt(K_UPSCALER, 2).putInt(K_SHARPNESS, 1)
-                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
                         .putInt(K_PP_SAT, 3).putInt(K_PP_CON, 2).putInt(K_PP_BLOOM, 2);
                 break;
             case 5: // Portátil LCD
                 ed.putInt(K_VISUAL_FILTER, 3).putInt(K_UPSCALER, 1).putInt(K_SHARPNESS, 1)
-                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
                         .putInt(K_PP_SAT, 2).putInt(K_PP_CON, 3).putInt(K_PP_BLOOM, 2);
                 break;
             default:

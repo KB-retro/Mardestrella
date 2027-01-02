@@ -250,7 +250,7 @@ final class Idioma {
         EN.put("No hay ninguna app para compartir texto.", "No app available to share text.");
         EN.put("Perfil visual rápido", "Quick visual preset");
         EN.put("Personalizado", "Custom");
-        EN.put("Retro CRT 4:3", "Retro CRT 4:3");
+        EN.put("Retro CRT", "Retro CRT");
         EN.put("OLED Vívido", "Vivid OLED");
         EN.put("Suave / Ilustración", "Soft / Illustration");
         EN.put("Portátil LCD", "Handheld LCD");
