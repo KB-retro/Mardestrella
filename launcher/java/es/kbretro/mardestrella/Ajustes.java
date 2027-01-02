@@ -35,7 +35,7 @@ import java.util.zip.ZipOutputStream;
 /** Almacenamiento compartido de ajustes (SharedPreferences + mardestrella.ini). */
 final class Ajustes {
     private static final String PREFS = "mardestrella_prefs";
-    static final String VERSION = "1.0.19";
+    static final String VERSION = "1.0.20";
 
     // Claves
     private static final String K_ASPECT          = "aspect_mode";        // 0=Auto, 1=4:3, 2=16:9, 3=16:10, 4=3:2, 5=1:1
@@ -91,7 +91,7 @@ final class Ajustes {
     private static final String K_SYNC_TREE_NAME  = "sync_tree_name";
 
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
-    private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..12
+    private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..14
     private static final String K_CRT             = "crt_enabled";
     private static final String K_DITHER          = "dither_enabled";
     private static final String K_UPSCALER        = "upscaler_mode";      // 0..4
@@ -154,7 +154,9 @@ final class Ajustes {
             "Anime Vívido",
             "Fantasía 16-bit (SNES)",
             "Cuento Sepia",
-            "Alto Contraste OLED"
+            "Alto Contraste OLED",
+            "CRT Fósforo Verde",
+            "VHS Cinta"
     };
 
     static final String[] UPSCALER_ES = {
