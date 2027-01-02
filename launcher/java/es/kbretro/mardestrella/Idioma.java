@@ -213,6 +213,8 @@ final class Idioma {
         EN.put("Fantasía 16-bit (SNES)", "16-bit Fantasy (SNES)");
         EN.put("Cuento Sepia", "Storybook Sepia");
         EN.put("Alto Contraste OLED", "OLED High Contrast");
+        EN.put("CRT Fósforo Verde", "Green Phosphor CRT");
+        EN.put("VHS Cinta", "VHS Tape");
 
         // v1.0.16: PostProcess GPU, Timed Hits Assist, Stick tuning y carpeta Syncthing SAF
         EN.put("Saturación (GPU)", "Saturation (GPU)");

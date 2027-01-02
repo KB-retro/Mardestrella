@@ -134,7 +134,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.19 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.20 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -222,8 +222,40 @@ void (*fnQualitySetVsyncIl2)(int count, const void* method) = nullptr;
 void* (*fnGraphicsGetCurrentRP)(const void* method) = nullptr;
 il2cpp::Class* g_clsUrpAsset = nullptr;
 void (*fnUrpSetRenderScale)(void* self, float scale, const void* method) = nullptr;
-void (*fnUrpSetUpscaleMethod)(void* self, int upscaleMethod, const void* method) = nullptr;
+// URP asset upscalingFilter (Auto=0, Linear=1, Point=2, FSR=3). Solo actúa con renderScale < 1.
+void (*fnUrpSetUpscalingFilter)(void* self, int filter, const void* method) = nullptr;
+void (*fnUrpSetUpscaleMethod)(void* self, int legacy, const void* method) = nullptr; // fork antiguo
 void (*fnUrpSetMsaa)(void* self, int count, const void* method) = nullptr;
+
+// ===== Filtro de escalado final de la cámara pixel-perfect =====
+// 0 = Pixel-AA (Retro AA): escala entera + bilineal del sobrante
+// 1 = Píxel Puro (Point): vecino más cercano en todo el escalado
+// 2 = Suave (Bilineal): bilineal directo de toda la imagen
+il2cpp::Class* g_clsPpc = nullptr;
+il2cpp::Class* g_clsSosPpc = nullptr;
+il2cpp::Class* g_clsCamResCtrl = nullptr;
+std::size_t g_offPpcFilterMode = 0;      // PixelPerfectCamera.m_FilterMode (0=RetroAA, 1=Point)
+bool g_hasPpcFilterMode = false;
+std::size_t g_offPpcUpscaleFilter = 0;   // m_UpscaleFilter / upscaleFilter (0=Point, 1=Bilinear)
+bool g_hasPpcUpscaleFilter = false;
+std::size_t g_offSosFilterMode = 0;      // SosPixelPerfectCamera / CameraResolutionController (0=Point, 1=Bilinear)
+bool g_hasSosFilterMode = false;
+std::size_t g_offCamResFilterMode = 0;
+bool g_hasCamResFilterMode = false;
+uint8_t (*origPpcRequiresUpscalePass)(void* self, const void* method) = nullptr;
+
+// Textura/RenderTexture: filterMode (FilterMode: 0=Point, 1=Bilinear)
+void (*fnTextureSetFilterMode)(void* tex, int mode, const void* method) = nullptr;
+int (*fnTextureGetWidth)(void* tex, const void* method) = nullptr;
+int (*fnTextureGetHeight)(void* tex, const void* method) = nullptr;
+std::size_t g_offRTHandleRT = 0;
+bool g_hasRTHandleRT = false;
+
+// FinalBlitPass: blit final del renderer 2D a la pantalla
+il2cpp::Class* g_clsFinalBlitPass = nullptr;
+std::size_t g_offFinalBlitSource = 0;    // RTHandle m_Source
+bool g_hasFinalBlitSource = false;
+void (*origFinalBlitExecute)(void* self, void* context, void* renderingData, const void* method) = nullptr;
 
 // Resolved URP camera AA methods (FXAA / SMAA High for HD smoothing)
 void* (*fnGetCamData)(void* cam, const void* method) = nullptr;
@@ -456,6 +488,46 @@ bool IsQuickMenuSuppressingPause() {
     return false;
 }
 
+// ===== Escalado final pixel-perfect (Point / Retro AA / Bilineal) =====
+inline bool PfPointWanted() {
+    return config::g.upscalerMode.load(std::memory_order_relaxed) == 1;
+}
+
+// FilterMode para la textura que blitea FinalBlitPass: 0=Point, 1=Bilinear
+inline int PfFinalFilterMode() {
+    return PfPointWanted() ? 0 : 1;
+}
+
+void PfSetTextureFilter(void* texture, int mode) {
+    if (!texture || !fnTextureSetFilterMode || !IsUnityObjectAlive(texture)) return;
+    fnTextureSetFilterMode(texture, mode, nullptr);
+}
+
+void PfWriteFilterByte(void* obj, std::size_t off, bool present, bool pointIsOne) {
+    if (!obj || !present) return;
+    const bool point = PfPointWanted();
+    const uint8_t val = pointIsOne ? (point ? 1 : 0) : (point ? 0 : 1);
+    uint8_t& f = FieldAt<uint8_t>(obj, off);
+    if (f != val) f = val;
+}
+
+// PixelPerfectCamera: m_FilterMode (0=RetroAA, 1=Point) y, si existe, m_UpscaleFilter (0=Point, 1=Bilinear).
+void ApplyPixelPerfectFilterToPpc(void* ppc) {
+    if (!ppc || !IsUnityObjectAlive(ppc)) return;
+    PfWriteFilterByte(ppc, g_offPpcFilterMode, g_hasPpcFilterMode, true);
+    PfWriteFilterByte(ppc, g_offPpcUpscaleFilter, g_hasPpcUpscaleFilter, false);
+}
+
+// SosPixelPerfectCamera / CameraResolutionController: campos candidatos con semántica FilterMode (0=Point, 1=Bilinear).
+void ApplyAuxPpcFilter(void* obj) {
+    if (!obj || !il2cpp::g.object_get_class) return;
+    if (g_clsSosPpc && il2cpp::IsInstanceOf(obj, g_clsSosPpc)) {
+        PfWriteFilterByte(obj, g_offSosFilterMode, g_hasSosFilterMode, false);
+    } else if (g_clsCamResCtrl && il2cpp::IsInstanceOf(obj, g_clsCamResCtrl)) {
+        PfWriteFilterByte(obj, g_offCamResFilterMode, g_hasCamResFilterMode, false);
+    }
+}
+
 void ApplyUrpSettingsIfNeeded() {
     if (!fnGraphicsGetCurrentRP || !g_clsUrpAsset) return;
     const uint32_t gen = config::g.generation.load(std::memory_order_acquire);
@@ -471,27 +543,20 @@ void ApplyUrpSettingsIfNeeded() {
         fnUrpSetRenderScale(rp, 1.0f, nullptr);
     }
 
-    int effectiveMode = config::g.upscalerMode.load(std::memory_order_relaxed);
-    const int vFilter = config::g.visualFilter.load(std::memory_order_relaxed);
-    if (effectiveMode == 0 && (vFilter == 7 || vFilter == 8 || vFilter == 9)) {
-        effectiveMode = 2; // safe GPU Bilinear for soft/painterly/vivid filters
-    }
-
-    int upscaleMethod = 2; // PixelAA (default)
+    const int effectiveMode = config::g.upscalerMode.load(std::memory_order_relaxed);
+    // El filtro real se aplica sobre el blit final pixel-perfect (HookFinalBlitExecute + ApplyPixelPerfectFilterToPpc).
+    // upscalingFilter de URP solo actúa con renderScale < 1; se deja coherente por si el juego lo bajara.
+    const int urpFilter = (effectiveMode == 1) ? 2 : 1; // Point / Linear
     // Sea of Stars' custom URP 2D renderer / stripped Android build corrupts
     // tilemap & lighting buffers (cyan/magenta) when MSAA > 1 or FXAA/SMAA is forced.
     const int msaa = 1;
     const int32_t aaMode = 0; // None
     const int32_t aaQual = 0; // Low
-    switch (effectiveMode) {
-        case 1: upscaleMethod = 0; break; // Point
-        case 2:
-        case 3:
-        case 4: upscaleMethod = 1; break; // Bilinear (legacy 3/4 healed safely)
-        default: upscaleMethod = 2; break; // PixelAA
-    }
-    if (fnUrpSetUpscaleMethod) {
-        fnUrpSetUpscaleMethod(rp, upscaleMethod, nullptr);
+    if (fnUrpSetUpscalingFilter) {
+        fnUrpSetUpscalingFilter(rp, urpFilter, nullptr);
+    } else if (fnUrpSetUpscaleMethod) {
+        const int legacy = (effectiveMode == 1) ? 0 : (effectiveMode == 2 ? 1 : 2);
+        fnUrpSetUpscaleMethod(rp, legacy, nullptr);
     }
     if (fnUrpSetMsaa) {
         fnUrpSetMsaa(rp, msaa, nullptr);
@@ -504,8 +569,9 @@ void ApplyUrpSettingsIfNeeded() {
             g_lastAppliedCam = cam;
         }
     }
-    LOGI("Applied URP settings: scale=1.00 upscale=%d msaa=%d aa=%d/%d (eff=%d filter=%d)",
-         upscaleMethod, msaa, aaMode, aaQual, effectiveMode, vFilter);
+    ApplyPixelPerfectFilterToPpc(g_gamePpc.load(std::memory_order_relaxed));
+    LOGI("Applied URP settings: scale=1.00 urpFilter=%d upscaler=%d (point=%d) msaa=%d aa=%d/%d",
+         urpFilter, effectiveMode, PfPointWanted() ? 1 : 0, msaa, aaMode, aaQual);
 }
 
 void HookScreenGetSafeAreaInjected(Rect* out) {
@@ -1964,16 +2030,50 @@ void FitPixelPerfectCamera(void* ppc) {
     if (g_hasPpcStretch) {
         FieldAt<uint8_t>(ppc, g_offPpcStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
     }
+    ApplyPixelPerfectFilterToPpc(ppc);
+}
+
+// Pixel-AA (Retro AA) necesita el paso intermedio de escala entera; Point y Bilineal van directos.
+uint8_t HookPpcRequiresUpscalePass(void* self, const void* method) {
+    (void)self; (void)method;
+    return (config::g.upscalerMode.load(std::memory_order_relaxed) == 0) ? 1 : 0;
+}
+
+// Fija el filterMode de la textura que blitea FinalBlitPass (escalado final real).
+void HookFinalBlitExecute(void* self, void* context, void* renderingData, const void* method) {
+    if (self && g_hasFinalBlitSource && g_hasRTHandleRT && il2cpp::g.object_get_class) {
+        void* src = FieldAt<void*>(self, g_offFinalBlitSource);
+        if (src) {
+            il2cpp::Class* cls = il2cpp::g.object_get_class(src);
+            std::size_t off = 0;
+            if (cls && il2cpp::FindFieldOffsetHierarchy(cls, "m_RT", off)) {
+                void* rt = FieldAt<void*>(src, off);
+                if (rt && IsUnityObjectAlive(rt)) {
+                    const Vec2Int sc = CurrentScreen();
+                    const int w = fnTextureGetWidth ? fnTextureGetWidth(rt, nullptr) : 0;
+                    const int h = fnTextureGetHeight ? fnTextureGetHeight(rt, nullptr) : 0;
+                    // Solo el objetivo del juego (RT del pixel-perfect); no tocar un objetivo a resolución completa (UI).
+                    if (w > 0 && h > 0 && (!sc.IsValid() || w < sc.x || h < sc.y)) {
+                        PfSetTextureFilter(rt, PfFinalFilterMode());
+                    }
+                }
+            }
+        }
+    }
+    origFinalBlitExecute(self, context, renderingData, method);
 }
 
 Vec2Int HookPpcOffscreenRTSize(void* self, const void* method) {
     FitPixelPerfectCamera(self);
-    return origPpcOffscreenRTSize(self, method);
+    const Vec2Int r = origPpcOffscreenRTSize(self, method);
+    ApplyPixelPerfectFilterToPpc(self);
+    return r;
 }
 
 void HookPpcUpdateCamera(void* self, const void* method) {
     FitPixelPerfectCamera(self);
     origPpcUpdateCamera(self, method);
+    ApplyPixelPerfectFilterToPpc(self);
 }
 
 void HookSosDoThing(void* self, const void* method) {
@@ -1989,6 +2089,7 @@ void HookSosDoThing(void* self, const void* method) {
         }
     }
     origSosDoThing(self, method);
+    ApplyAuxPpcFilter(self);
 }
 
 void HookCamResDoThing(void* self, const void* method) {
@@ -2004,6 +2105,7 @@ void HookCamResDoThing(void* self, const void* method) {
         }
     }
     origCamResDoThing(self, method);
+    ApplyAuxPpcFilter(self);
 }
 
 void HookUiApplyLetterbox(void* self, Vec2Int res, const void* method) {
@@ -2397,25 +2499,38 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "SetResolution", 1), HookGameSetResolution, &origGameSetResolution, "GameResolutionController.SetResolution");
     }
 
-    // 3. PixelPerfectCamera
+    // 3. PixelPerfectCamera (incluye filtro final de escalado)
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "PixelPerfectCamera")) {
+        g_clsPpc = cls;
         bool okX = il2cpp::FindFieldOffset(cls, "m_RefResolutionX", g_offPpcRefX);
         bool okY = il2cpp::FindFieldOffset(cls, "m_RefResolutionY", g_offPpcRefY);
         g_hasPpcStretch = il2cpp::FindFieldOffset(cls, "m_StretchFill", g_offPpcStretch);
+        g_hasPpcFilterMode = il2cpp::FindFieldOffset(cls, "m_FilterMode", g_offPpcFilterMode);
+        g_hasPpcUpscaleFilter = il2cpp::FindFieldOffset(cls, "m_UpscaleFilter", g_offPpcUpscaleFilter)
+                             || il2cpp::FindFieldOffset(cls, "upscaleFilter", g_offPpcUpscaleFilter);
         g_hasPpcFields = okX && okY;
         HookFn(il2cpp::FindMethodPtr(cls, "get_offscreenRTSize", 0), HookPpcOffscreenRTSize, &origPpcOffscreenRTSize, "PixelPerfectCamera.get_offscreenRTSize");
         HookFn(il2cpp::FindMethodPtr(cls, "UpdateCameraProperties", 0), HookPpcUpdateCamera, &origPpcUpdateCamera, "PixelPerfectCamera.UpdateCameraProperties");
+        HookFn(il2cpp::FindMethodPtr(cls, "get_requiresUpscalePass", 0), HookPpcRequiresUpscalePass, &origPpcRequiresUpscalePass, "PixelPerfectCamera.get_requiresUpscalePass");
     }
 
     // 4. SosPixelPerfectCamera & CameraResolutionController (optional)
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "SosPixelPerfectCamera")) {
+        g_clsSosPpc = cls;
         g_hasSosStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offSosStretch);
         g_hasSosRefSize = il2cpp::FindFieldOffset(cls, "referenceSize", g_offSosRefSize);
+        g_hasSosFilterMode = il2cpp::FindFieldOffset(cls, "filterMode", g_offSosFilterMode)
+                          || il2cpp::FindFieldOffset(cls, "m_UpscaleFilter", g_offSosFilterMode)
+                          || il2cpp::FindFieldOffset(cls, "upscaleFilter", g_offSosFilterMode);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookSosDoThing, &origSosDoThing, "SosPixelPerfectCamera.DoThing");
     }
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "CameraResolutionController")) {
+        g_clsCamResCtrl = cls;
         g_hasCamResStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offCamResStretch);
         g_hasCamResRefSize = il2cpp::FindFieldOffset(cls, "referenceSize", g_offCamResRefSize);
+        g_hasCamResFilterMode = il2cpp::FindFieldOffset(cls, "filterMode", g_offCamResFilterMode)
+                             || il2cpp::FindFieldOffset(cls, "m_UpscaleFilter", g_offCamResFilterMode)
+                             || il2cpp::FindFieldOffset(cls, "upscaleFilter", g_offCamResFilterMode);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookCamResDoThing, &origCamResDoThing, "CameraResolutionController.DoThing");
     }
 
@@ -2459,16 +2574,45 @@ void InstallRemainingHooksOnMainThread() {
     if (g_clsUrpAsset) {
         fnUrpSetRenderScale = reinterpret_cast<decltype(fnUrpSetRenderScale)>(
             il2cpp::FindMethodPtr(g_clsUrpAsset, "set_renderScale", 1));
+        fnUrpSetUpscalingFilter = reinterpret_cast<decltype(fnUrpSetUpscalingFilter)>(
+            il2cpp::FindMethodPtr(g_clsUrpAsset, "set_upscalingFilter", 1));
         fnUrpSetUpscaleMethod = reinterpret_cast<decltype(fnUrpSetUpscaleMethod)>(
             il2cpp::FindMethodPtr(g_clsUrpAsset, "set_upscaleMethod", 1));
         fnUrpSetMsaa = reinterpret_cast<decltype(fnUrpSetMsaa)>(
             il2cpp::FindMethodPtr(g_clsUrpAsset, "set_msaaSampleCount", 1));
-        LOGI("Resolved URP asset methods: rp=%p scale=%p upscale=%p msaa=%p",
+        LOGI("Resolved URP asset methods: rp=%p scale=%p upscalingFilter=%p legacyUpscale=%p msaa=%p",
              reinterpret_cast<void*>(fnGraphicsGetCurrentRP),
              reinterpret_cast<void*>(fnUrpSetRenderScale),
+             reinterpret_cast<void*>(fnUrpSetUpscalingFilter),
              reinterpret_cast<void*>(fnUrpSetUpscaleMethod),
              reinterpret_cast<void*>(fnUrpSetMsaa));
     }
+
+    // 9b. Filtro de escalado final pixel-perfect: FinalBlitPass + filterMode de texturas
+    if (auto* clsTex = il2cpp::FindClass("UnityEngine", "Texture")) {
+        fnTextureSetFilterMode = reinterpret_cast<decltype(fnTextureSetFilterMode)>(
+            il2cpp::FindMethodPtr(clsTex, "set_filterMode", 1));
+        fnTextureGetWidth = reinterpret_cast<decltype(fnTextureGetWidth)>(
+            il2cpp::FindMethodPtr(clsTex, "get_width", 0));
+        fnTextureGetHeight = reinterpret_cast<decltype(fnTextureGetHeight)>(
+            il2cpp::FindMethodPtr(clsTex, "get_height", 0));
+        if (!fnTextureSetFilterMode && il2cpp::g.resolve_icall) {
+            fnTextureSetFilterMode = reinterpret_cast<decltype(fnTextureSetFilterMode)>(
+                il2cpp::g.resolve_icall("UnityEngine.Texture::set_filterMode"));
+        }
+    }
+    if (auto* clsRt = il2cpp::FindClass("UnityEngine.Rendering", "RTHandle")) {
+        g_hasRTHandleRT = il2cpp::FindFieldOffsetHierarchy(clsRt, "m_RT", g_offRTHandleRT);
+    }
+    g_clsFinalBlitPass = il2cpp::FindClass("UnityEngine.Rendering.Universal.Internal", "FinalBlitPass");
+    if (g_clsFinalBlitPass) {
+        g_hasFinalBlitSource = il2cpp::FindFieldOffset(g_clsFinalBlitPass, "m_Source", g_offFinalBlitSource);
+        HookFn(il2cpp::FindMethodPtr(g_clsFinalBlitPass, "Execute", 2), HookFinalBlitExecute, &origFinalBlitExecute, "FinalBlitPass.Execute");
+    }
+    LOGI("Final filter resolved: ppcFilterMode=%d ppcUpscale=%d sosFilter=%d camResFilter=%d upscalePassHook=%d finalBlit=%d rtHandle=%d texSet=%d",
+         g_hasPpcFilterMode ? 1 : 0, g_hasPpcUpscaleFilter ? 1 : 0, g_hasSosFilterMode ? 1 : 0,
+         g_hasCamResFilterMode ? 1 : 0, origPpcRequiresUpscalePass ? 1 : 0,
+         origFinalBlitExecute ? 1 : 0, g_hasRTHandleRT ? 1 : 0, fnTextureSetFilterMode ? 1 : 0);
     if (auto* clsExt = il2cpp::FindClass("UnityEngine.Rendering.Universal", "CameraExtensions")) {
         fnGetCamData = reinterpret_cast<decltype(fnGetCamData)>(
             il2cpp::FindMethodPtr(clsExt, "GetUniversalAdditionalCameraData", 1));
@@ -2903,6 +3047,8 @@ std::string Status() {
         << " touch=" << config::g.touchMode.load(std::memory_order_relaxed)
         << " scale=" << config::ResScaleValue()
         << " up=" << config::g.upscalerMode.load(std::memory_order_relaxed)
+        << " ff=" << PfFinalFilterMode()
+        << " ffHook=" << (origFinalBlitExecute ? 1 : 0)
         << " turbo=" << config::g.turboMode.load(std::memory_order_relaxed);
     return oss.str();
 }

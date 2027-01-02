@@ -21,11 +21,11 @@ struct ModConfig {
     std::atomic<int> gameFrames{0};   // fotogramas reales del juego (contador de FPS)
     // 0=Auto, 1=Siempre, 2=Desactivados
     std::atomic<int> touchMode{0};
-    // Pixel-art visual filters & real URP scaling mode
-    std::atomic<int> visualFilter{0};   // 0..12
+    // Pixel-art visual filters & pixel-perfect final scaling mode
+    std::atomic<int> visualFilter{0};   // 0..14
     std::atomic<bool> crtEnabled{false};
     std::atomic<bool> ditherEnabled{false};
-    std::atomic<int> upscalerMode{0};   // 0=PixelAA, 1=Point, 2=Bilinear
+    std::atomic<int> upscalerMode{0};   // 0=Pixel-AA (Retro AA), 1=Píxel Puro (Point), 2=Suave (Bilineal)
     std::atomic<int> sharpness{1};      // 0=Suave, 1=Media, 2=Alta (filter intensity)
     std::atomic<int> resScaleIdx{2};    // kept for JNI signature stability (URP renderScale forced to 1.0)
     std::atomic<int> pendingQuickLoad{-1};       // -1=none, 0=latest/auto, 1..9=slot 0..8
@@ -122,7 +122,7 @@ inline void ApplyValues(int aspectMode, int fovX100, bool hideCutsceneBars,
     if (targetFps != 30 && targetFps != 60 && targetFps != 120) targetFps = 60;
     g.targetFps.store(targetFps, std::memory_order_relaxed);
     g.touchMode.store(std::clamp(touchMode, 0, 2), std::memory_order_relaxed);
-    g.visualFilter.store(std::clamp(visualFilter, 0, 12), std::memory_order_relaxed);
+    g.visualFilter.store(std::clamp(visualFilter, 0, 14), std::memory_order_relaxed);
     g.crtEnabled.store(crtEnabled, std::memory_order_relaxed);
     g.ditherEnabled.store(ditherEnabled, std::memory_order_relaxed);
     g.upscalerMode.store(std::clamp(upscalerMode, 0, 2), std::memory_order_relaxed);

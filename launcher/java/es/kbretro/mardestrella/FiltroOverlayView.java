@@ -26,6 +26,7 @@ final class FiltroOverlayView extends View {
     private BitmapShader cleanScanShader;
     private BitmapShader softSnesScanShader;
     private BitmapShader watercolorPaperShader;
+    private BitmapShader vhsLineShader;
 
     private int lastW = -1, lastH = -1, lastVigKey = -1;
     private RadialGradient cachedVig;
@@ -62,7 +63,8 @@ final class FiltroOverlayView extends View {
                 && lcdGridShader != null
                 && cleanScanShader != null
                 && softSnesScanShader != null
-                && watercolorPaperShader != null) {
+                && watercolorPaperShader != null
+                && vhsLineShader != null) {
             return;
         }
         cachedPitch = pitch;
@@ -128,6 +130,16 @@ final class FiltroOverlayView extends View {
                 b.setPixel(0, y, Color.argb(a, 18, 10, 24));
             }
             softSnesScanShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        }
+
+        // 7. VHS Cinta: bandas horizontales tenues de ruido de línea (patrón fijo, sin animación)
+        if (vhsLineShader == null) {
+            Bitmap b = Bitmap.createBitmap(1, 8, Bitmap.Config.ARGB_8888);
+            int[] alphas = { 0, 26, 0, 14, 0, 34, 0, 10 };
+            for (int y = 0; y < 8; y++) {
+                b.setPixel(0, y, Color.argb(alphas[y], 0, 0, 0));
+            }
+            vhsLineShader = new BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
         }
 
         // 6. Acuarela / Ilustración: textura procedural sutil de papel / lienzo (64x64)
@@ -281,6 +293,24 @@ final class FiltroOverlayView extends View {
 
             case 12: // Alto Contraste OLED
                 ensureVignette(w, h, clampAlpha(96f, mult), Color.rgb(0, 0, 0), 0.62f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 13: // CRT Fósforo Verde
+                canvas.drawColor(Color.argb(clampAlpha(26f, mult), 70, 235, 130));
+                patternPaint.setShader(cleanScanShader);
+                patternPaint.setAlpha(clampAlpha(215f, mult));
+                canvas.drawRect(0, 0, w, h, patternPaint);
+                ensureVignette(w, h, clampAlpha(104f, mult), Color.rgb(0, 10, 2), 0.50f);
+                canvas.drawRect(0, 0, w, h, vigPaint);
+                break;
+
+            case 14: // VHS Cinta
+                canvas.drawColor(Color.argb(clampAlpha(12f, mult), 200, 220, 255));
+                patternPaint.setShader(vhsLineShader);
+                patternPaint.setAlpha(clampAlpha(160f, mult));
+                canvas.drawRect(0, 0, w, h, patternPaint);
+                ensureVignette(w, h, clampAlpha(78f, mult), Color.rgb(8, 10, 18), 0.54f);
                 canvas.drawRect(0, 0, w, h, vigPaint);
                 break;
 
