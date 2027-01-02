@@ -274,7 +274,7 @@ public class BackupActivity extends Activity {
         if (list == null) return;
         byte[] buf = new byte[8192];
         for (File f : list) {
-            if (f.getName().equals("mardestrella.ini")) continue;
+            if (f.getName().startsWith("mardestrella")) continue;
             if (f.isDirectory()) {
                 addDirToZip(root, f, zos, count);
             } else {

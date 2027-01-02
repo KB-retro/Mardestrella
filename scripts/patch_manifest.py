@@ -418,6 +418,10 @@ def patch_manifest_bytes(data: bytes) -> bytes:
                 if cname == ACT_LANZADOR:
                     saved_launcher_filters.extend(c.clone() for c in ch.children if is_launcher_filter(c))
                 continue
+        if isinstance(ch, Node) and sp.get(ch.name) == "meta-data":
+            na = attr_val(ch, "name")
+            if na is not None and sp.get(na.data) == "unity.splash-enable":
+                set_attr_bool(ch, "value", False)
         kept_app_children.append(ch)
     app_node.children = kept_app_children
 

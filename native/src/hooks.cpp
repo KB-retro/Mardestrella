@@ -44,6 +44,7 @@ namespace jni_bridge {
 void TriggerVibration(float intensity, float durationSec, int motorIndex);
 void StopVibration();
 void ShowGameToast(const char* msg);
+void NotifyGameReady();
 }
 
 namespace {
@@ -324,6 +325,16 @@ bool g_hasLogoImage = false;
 void (*fnImageSetPreserveAspect)(void* img, uint8_t preserve, const void* method) = nullptr;
 void (*origLogoInit)(void* self, void* params, const void* method) = nullptr;
 void (*origLogoShowNext)(void* self, const void* method) = nullptr;
+
+void* (*fnGameObjectFind)(il2cpp::String* name, const void* method) = nullptr;
+std::size_t g_offRuntimeSplashImage = 0;
+bool g_hasRuntimeSplashImage = false;
+void (*origRuntimeAwake)(void* self, const void* method) = nullptr;
+void (*origRuntimeOnInitDone)(void* self, const void* method) = nullptr;
+void (*origRuntimeStartSeq)(void* self, const void* method) = nullptr;
+void (*origRuntimeLoadLogo)(void* self, const void* method) = nullptr;
+std::atomic<bool> g_splashSwept{false};
+std::atomic<bool> g_gameReadyNotified{false};
 
 std::size_t g_offVideoPlayer = 0;
 bool g_hasVideoPlayer = false;
@@ -623,6 +634,7 @@ void HookGameSetResolution(void* self, Vec2Int res, const void* method) {
 }
 
 void InstallRemainingHooksOnMainThread();
+void HideInitialSplash(void* runtimeInit);
 
 // SaveManager / TitleSequenceManager / TitleScreen bridge (Save, Load, Quick-Load)
 std::atomic<void*> g_saveManager{nullptr};
@@ -1966,6 +1978,9 @@ void HookMobileLateUpdate(void* self, const void* method) {
     if (!g_mainHooksInstalled.exchange(true)) {
         InstallRemainingHooksOnMainThread();
     }
+    if (!g_splashSwept.exchange(true, std::memory_order_relaxed)) {
+        HideInitialSplash(nullptr);
+    }
     config::g.gameFrames.fetch_add(1, std::memory_order_relaxed);
     ApplyFpsIfNeeded();
     ApplyUrpSettingsIfNeeded();
@@ -2044,10 +2059,17 @@ void HookFinalBlitExecute(void* self, void* context, void* renderingData, const 
     if (self && g_hasFinalBlitSource && g_hasRTHandleRT && il2cpp::g.object_get_class) {
         void* src = FieldAt<void*>(self, g_offFinalBlitSource);
         if (src) {
+            static il2cpp::Class* s_cachedRtCls = nullptr;
+            static std::size_t s_cachedRtOff = 0;
+            static bool s_cachedRtOk = false;
             il2cpp::Class* cls = il2cpp::g.object_get_class(src);
-            std::size_t off = 0;
-            if (cls && il2cpp::FindFieldOffsetHierarchy(cls, "m_RT", off)) {
-                void* rt = FieldAt<void*>(src, off);
+            if (cls != s_cachedRtCls) {
+                s_cachedRtCls = cls;
+                s_cachedRtOff = g_offRTHandleRT;
+                s_cachedRtOk = cls && il2cpp::FindFieldOffsetHierarchy(cls, "m_RT", s_cachedRtOff);
+            }
+            if (s_cachedRtOk) {
+                void* rt = FieldAt<void*>(src, s_cachedRtOff);
                 if (rt && IsUnityObjectAlive(rt)) {
                     const Vec2Int sc = CurrentScreen();
                     const int w = fnTextureGetWidth ? fnTextureGetWidth(rt, nullptr) : 0;
@@ -2268,14 +2290,62 @@ void FitLogoImageAspect(void* self) {
     }
 }
 
+void NotifyGameReadyOnce() {
+    if (!g_gameReadyNotified.exchange(true, std::memory_order_relaxed)) {
+        jni_bridge::NotifyGameReady();
+    }
+}
+
+void HideInitialSplash(void* runtimeInit) {
+    if (runtimeInit && g_hasRuntimeSplashImage) {
+        HideUnityObject(FieldAt<void*>(runtimeInit, g_offRuntimeSplashImage));
+    }
+    if (fnGameObjectFind && il2cpp::g.string_new) {
+        il2cpp::String* name = il2cpp::g.string_new("SplashScreen/Image");
+        if (name) {
+            void* imgGo = fnGameObjectFind(name, nullptr);
+            if (IsUnityObjectAlive(imgGo)) {
+                HideUnityObject(imgGo);
+            }
+        }
+    }
+}
+
+void HookRuntimeAwake(void* self, const void* method) {
+    HideInitialSplash(self);
+    origRuntimeAwake(self, method);
+    HideInitialSplash(self);
+}
+
+void HookRuntimeOnInitDone(void* self, const void* method) {
+    HideInitialSplash(self);
+    origRuntimeOnInitDone(self, method);
+    HideInitialSplash(self);
+}
+
+void HookRuntimeStartSeq(void* self, const void* method) {
+    HideInitialSplash(self);
+    origRuntimeStartSeq(self, method);
+    HideInitialSplash(self);
+}
+
+void HookRuntimeLoadLogo(void* self, const void* method) {
+    HideInitialSplash(self);
+    origRuntimeLoadLogo(self, method);
+    HideInitialSplash(self);
+}
+
 void HookLogoInit(void* self, void* params, const void* method) {
+    HideInitialSplash(nullptr);
     origLogoInit(self, params, method);
     FitLogoImageAspect(self);
+    NotifyGameReadyOnce();
 }
 
 void HookLogoShowNext(void* self, const void* method) {
     origLogoShowNext(self, method);
     FitLogoImageAspect(self);
+    NotifyGameReadyOnce();
 }
 
 // v1.0.15: Fit opening/cinematic 16:9 videos inside 4:3 / 1:1 screens without stretching
@@ -2319,6 +2389,7 @@ void HookTitleScreenOnEnable(void* self, const void* method) {
     origTitleScreenOnEnable(self, method);
     g_appliedGenMobile = 0xFFFFFFFFu;
     g_appliedGenRes = 0xFFFFFFFFu;
+    NotifyGameReadyOnce();
 }
 
 // v1.0.15: Hide broken <SPRITE="MOBILEBUTTONS" NAME="UI_BACK"> coachmark tag (or replace cleanly in touch mode)
@@ -2783,6 +2854,17 @@ void InstallRemainingHooksOnMainThread() {
 
     // 14. v1.0.12: Hide TitleScreenMobile extra buttons + synced AudioManager / PostProcessManager options
     g_clsGameObject = il2cpp::FindClass("UnityEngine", "GameObject");
+    if (g_clsGameObject) {
+        fnGameObjectFind = reinterpret_cast<decltype(fnGameObjectFind)>(
+            il2cpp::FindMethodPtr(g_clsGameObject, "Find", 1));
+    }
+    if (auto* clsRt = il2cpp::FindClass("", "RuntimeInitializer")) {
+        g_hasRuntimeSplashImage = il2cpp::FindFieldOffset(clsRt, "splashImage", g_offRuntimeSplashImage);
+        HookFn(il2cpp::FindMethodPtr(clsRt, "Awake", 0), HookRuntimeAwake, &origRuntimeAwake, "RuntimeInitializer.Awake");
+        HookFn(il2cpp::FindMethodPtr(clsRt, "OnGameInitializationDone", 0), HookRuntimeOnInitDone, &origRuntimeOnInitDone, "RuntimeInitializer.OnGameInitializationDone");
+        HookFn(il2cpp::FindMethodPtr(clsRt, "StartStartupSequence", 0), HookRuntimeStartSeq, &origRuntimeStartSeq, "RuntimeInitializer.StartStartupSequence");
+        HookFn(il2cpp::FindMethodPtr(clsRt, "LoadLogoScreen", 0), HookRuntimeLoadLogo, &origRuntimeLoadLogo, "RuntimeInitializer.LoadLogoScreen");
+    }
     g_clsTitleMobile = il2cpp::FindClass("", "TitleScreenMobile");
     if (g_clsTitleMobile) {
         g_hasTitleMoreGamesBtn = il2cpp::FindFieldOffset(g_clsTitleMobile, "moreGamesButton", g_offTitleMoreGamesBtn);

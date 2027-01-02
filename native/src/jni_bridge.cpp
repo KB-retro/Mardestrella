@@ -23,6 +23,7 @@ jclass g_juegoClass = nullptr;
 jmethodID g_midVibrar = nullptr;
 jmethodID g_midDetenerVibra = nullptr;
 jmethodID g_midMostrarAviso = nullptr;
+jmethodID g_midOcultarCortina = nullptr;
 
 void ClearExceptionIfAny(JNIEnv* env) {
     if (env && env->ExceptionCheck()) {
@@ -45,10 +46,13 @@ void CacheJuegoMethods(JNIEnv* env) {
     ClearExceptionIfAny(env);
     g_midMostrarAviso = env->GetStaticMethodID(g_juegoClass, "mostrarAvisoJuego", "(Ljava/lang/String;)V");
     ClearExceptionIfAny(env);
-    LOGI("Cached JuegoActivity JNI methods: vibrar=%p detener=%p aviso=%p",
+    g_midOcultarCortina = env->GetStaticMethodID(g_juegoClass, "ocultarCortinaInicio", "()V");
+    ClearExceptionIfAny(env);
+    LOGI("Cached JuegoActivity JNI methods: vibrar=%p detener=%p aviso=%p cortina=%p",
          reinterpret_cast<void*>(g_midVibrar),
          reinterpret_cast<void*>(g_midDetenerVibra),
-         reinterpret_cast<void*>(g_midMostrarAviso));
+         reinterpret_cast<void*>(g_midMostrarAviso),
+         reinterpret_cast<void*>(g_midOcultarCortina));
 }
 
 JNIEnv* GetJniEnv(bool& attachedOut) {
@@ -107,6 +111,18 @@ void ShowGameToast(const char* msg) {
         env->CallStaticVoidMethod(g_juegoClass, g_midMostrarAviso, jmsg);
         env->DeleteLocalRef(jmsg);
     }
+    ClearExceptionIfAny(env);
+    if (attached && g_jvm) {
+        g_jvm->DetachCurrentThread();
+    }
+}
+
+void NotifyGameReady() {
+    if (!g_juegoClass || !g_midOcultarCortina) return;
+    bool attached = false;
+    JNIEnv* env = GetJniEnv(attached);
+    if (!env) return;
+    env->CallStaticVoidMethod(g_juegoClass, g_midOcultarCortina);
     ClearExceptionIfAny(env);
     if (attached && g_jvm) {
         g_jvm->DetachCurrentThread();

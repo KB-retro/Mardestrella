@@ -157,6 +157,18 @@ public final class ApkZipPatcher {
             }
         }
         if (manifestEntry == null) {
+            boolean esSplit = entryMap.containsKey("base.apk");
+            if (!esSplit) {
+                for (String n : entryMap.keySet()) {
+                    if (n.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                        esSplit = true;
+                        break;
+                    }
+                }
+            }
+            if (esSplit) {
+                throw new IOException("Este archivo es un paquete dividido (.apks/.xapk). Selecciona un APK completo único ARM64 de Sea of Stars.");
+            }
             throw new IOException("No se encontró AndroidManifest.xml en el APK");
         }
 
@@ -239,6 +251,11 @@ public final class ApkZipPatcher {
         List<String> assets = payload.listAssetFiles();
         for (int i = 0; i < assets.size(); i++) {
             String fn = assets.get(i);
+            if ("icono_app_fg.png".equals(fn)
+                    || "icono_app_cuadrado.png".equals(fn)
+                    || "icono_app_redondo.png".equals(fn)) {
+                continue; // ya inyectados en res/mardestrella_icon_*.png por IconPatcher
+            }
             byte[] data = payload.readBytes("mardestrella/" + fn);
             String low = fn.toLowerCase(Locale.ROOT);
             boolean store = low.endsWith(".mp4") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") || low.endsWith(".ogg");

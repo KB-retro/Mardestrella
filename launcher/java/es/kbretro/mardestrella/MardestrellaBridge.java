@@ -78,6 +78,41 @@ public final class MardestrellaBridge {
         }
     }
 
+    /** Alterna temporalmente al aspecto original (sin tocar los ajustes guardados) para comparar en vista previa. */
+    public static void previewOriginal(Context c, boolean original) {
+        if (!cargado) return;
+        if (!original) {
+            apply(c);
+            return;
+        }
+        try {
+            nativeApplyConfig(
+                    Ajustes.aspectMode(c),
+                    Ajustes.fovX100(c),
+                    Ajustes.hideCutsceneBars(c),
+                    Ajustes.ignoreSafeArea(c),
+                    Ajustes.pixelStretch(c),
+                    Ajustes.targetFps(c),
+                    Ajustes.touchMode(c),
+                    0,
+                    false,
+                    false,
+                    0,
+                    1,
+                    Ajustes.resScale(c)
+            );
+            nativeApplyDisplayTuning(
+                    0,
+                    0,
+                    100,
+                    Ajustes.timedHitAssist(c),
+                    Ajustes.stickDeadzonePct(c)
+            );
+        } catch (Throwable t) {
+            Log.e(TAG, "Error en previewOriginal", t);
+        }
+    }
+
     public static void applyGameOptions(Context c) {
         if (!cargado) return;
         try {

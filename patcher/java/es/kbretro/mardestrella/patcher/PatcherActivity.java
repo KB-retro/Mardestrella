@@ -437,6 +437,22 @@ public class PatcherActivity extends Activity {
         return null;
     }
 
+    private String detectarVersionApk(String path) {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageArchiveInfo(path, 0);
+            if (pi != null && pi.versionName != null) return pi.versionName;
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private String detectarVersionInstalada() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(TARGET_PKG, 0);
+            if (pi != null && pi.versionName != null) return pi.versionName;
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
     private long espacioLibreBytes() {
         try {
             StatFs sf = new StatFs(carpetaPatched().getAbsolutePath());
@@ -463,7 +479,13 @@ public class PatcherActivity extends Activity {
 
         long free = espacioLibreBytes();
         String freeTxt = free >= 0 ? String.format(Locale.US, "%.1f GB libres", free / (1024.0 * 1024.0 * 1024.0)) : "Espacio desconocido";
-        String appTxt = hasInstalled ? "Sea of Stars detectado" : "Selecciona tu .apk";
+        String appTxt;
+        if (hasInstalled) {
+            String ver = detectarVersionInstalada();
+            appTxt = ver.isEmpty() ? "Sea of Stars detectado" : ("Sea of Stars v" + ver + " detectado");
+        } else {
+            appTxt = "Selecciona tu .apk";
+        }
         if (hasPatched) {
             double mb = archivoPatched().length() / (1024.0 * 1024.0);
             appTxt = String.format(Locale.US, "APK listo (%.0f MB)", mb);
@@ -563,7 +585,11 @@ public class PatcherActivity extends Activity {
                 ApkSignerRunner.sign(tmpAligned, outSigned, p12);
                 tmpAligned.delete();
 
+                final String baseVer = detectarVersionApk(inputFile.getAbsolutePath());
                 final StringBuilder det = new StringBuilder();
+                if (!baseVer.isEmpty()) {
+                    det.append("APK base v").append(baseVer).append(". ");
+                }
                 int totalMods = report.removedModFiles + report.removedManifestMods;
                 if (totalMods > 0) {
                     det.append("Mods de terceros eliminados: ").append(totalMods).append(" (")

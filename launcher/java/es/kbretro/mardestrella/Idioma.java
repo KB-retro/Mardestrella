@@ -133,7 +133,7 @@ final class Idioma {
         // Backup
         EN.put("Copias de seguridad", "Save Backups");
         EN.put("Volver", "Back");
-        EN.put("◀▶ Cambiar   ▲▼ Otra opción   A/B Volver", "◀▶ Change   ▲▼ Other option   A/B Back");
+        EN.put("◀▶ Cambiar   ▲▼ Otra opción   X/Y Original   A/B Volver", "◀▶ Change   ▲▼ Other option   X/Y Original   A/B Back");
         EN.put("🕘  Restaurar copia automática", "🕘  Restore automatic backup");
         EN.put("Todavía no hay copias automáticas.", "There are no automatic backups yet.");
         EN.put("(antes de restaurar)", "(before restoring)");
@@ -242,6 +242,23 @@ final class Idioma {
         EN.put("No hay partidas .sos en la carpeta.", "No .sos saves found in folder.");
         EN.put("Sin permisos en la carpeta. Vuelve a elegirla.", "Folder permission missing. Please select it again.");
         EN.put("Carpeta configurada:", "Folder configured:");
+
+        // v1.0.37: Registro compartible, perfiles visuales, atajos, fondo animado y A/B original
+        EN.put("📤  Compartir registro del último cierre", "📤  Share last crash log");
+        EN.put("Registro de Mardestrella", "Mardestrella Log");
+        EN.put("Compartir registro", "Share log");
+        EN.put("No hay ninguna app para compartir texto.", "No app available to share text.");
+        EN.put("Perfil visual rápido", "Quick visual preset");
+        EN.put("Personalizado", "Custom");
+        EN.put("Retro CRT 4:3", "Retro CRT 4:3");
+        EN.put("OLED Vívido", "Vivid OLED");
+        EN.put("Suave / Ilustración", "Soft / Illustration");
+        EN.put("Portátil LCD", "Handheld LCD");
+        EN.put("Atajos Select + L1/R1", "Select + L1/R1 shortcuts");
+        EN.put("Guardado rápido…", "Quick saving…");
+        EN.put("Fondo animado del lanzador", "Animated launcher background");
+        EN.put("Cargando partida…", "Loading save…");
+        EN.put("ORIGINAL (X/Y volver)", "ORIGINAL (X/Y back)");
     }
 
     private Idioma() {}

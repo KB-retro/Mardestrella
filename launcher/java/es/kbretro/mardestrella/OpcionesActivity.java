@@ -522,6 +522,15 @@ public class OpcionesActivity extends Activity {
                     public int leer() { return Ajustes.pixelStretch(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setPixelStretch(c, v == 1); }
                 });
+                fila(Idioma.t(c, "Perfil visual rápido"), Idioma.ta(c, Ajustes.PERFIL_VISUAL_ES), new Valor() {
+                    public int leer() { return Ajustes.detectarPerfilVisual(c); }
+                    public void poner(int v) {
+                        if (v > 0) {
+                            Ajustes.aplicarPerfilVisual(c, v);
+                            mostrar();
+                        }
+                    }
+                });
                 fila(Idioma.t(c, "Filtro visual"), Idioma.ta(c, Ajustes.FILTROS_ES), new Valor() {
                     public int leer() { return Ajustes.visualFilter(c); }
                     public void poner(int v) { Ajustes.setVisualFilter(c, v); }
@@ -635,6 +644,10 @@ public class OpcionesActivity extends Activity {
                     public int leer() { return Ajustes.turboKey(c); }
                     public void poner(int v) { Ajustes.setTurboKey(c, v); }
                 });
+                fila(Idioma.t(c, "Atajos Select + L1/R1"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.atajosGuardado(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setAtajosGuardado(c, v == 1); }
+                });
                 fila(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
                     public void poner(int v) {
@@ -698,12 +711,16 @@ public class OpcionesActivity extends Activity {
                         public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
                         public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
                     });
+                    fila(Idioma.t(c, "Fondo animado del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                        public int leer() { return Ajustes.fondoAnimado(c) ? 1 : 0; }
+                        public void poner(int v) { Ajustes.setFondoAnimado(c, v == 1); }
+                    });
                     botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
                         Ajustes.aplicarPerfilDetectado(c);
                         mostrar();
                         mostrarAviso(Idioma.t(c, "Perfil aplicado:") + " " + perfil.nombre);
                     });
-                    botonAccion("📤  Compartir registro del último cierre", false, this::compartirRegistro);
+                    botonAccion(Idioma.t(c, "📤  Compartir registro del último cierre"), false, this::compartirRegistro);
                     botonAccion(Idioma.t(c, "★  Créditos"), false, () -> {
                         vistaSistema = 1;
                         filaIndice = 0;
@@ -744,12 +761,12 @@ public class OpcionesActivity extends Activity {
                 : sb.substring(0, 15000) + "\n[...]\n" + sb.substring(sb.length() - 75000);
         Intent i = new Intent(Intent.ACTION_SEND);
         i.setType("text/plain");
-        i.putExtra(Intent.EXTRA_SUBJECT, "Registro de Mardestrella");
+        i.putExtra(Intent.EXTRA_SUBJECT, Idioma.t(this, "Registro de Mardestrella"));
         i.putExtra(Intent.EXTRA_TEXT, texto);
         try {
-            startActivity(Intent.createChooser(i, "Compartir registro"));
+            startActivity(Intent.createChooser(i, Idioma.t(this, "Compartir registro")));
         } catch (Exception e) {
-            mostrarAviso("No hay ninguna app para compartir texto.");
+            mostrarAviso(Idioma.t(this, "No hay ninguna app para compartir texto."));
         }
     }
 

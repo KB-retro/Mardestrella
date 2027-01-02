@@ -89,6 +89,9 @@ final class Ajustes {
     private static final String K_STICK_SENS      = "stick_sens";         // 0..3 -> 75..150% (default 1 = 100%)
     private static final String K_SYNC_TREE_URI   = "sync_tree_uri";
     private static final String K_SYNC_TREE_NAME  = "sync_tree_name";
+    private static final String K_FPS60_MIGRATED  = "fps60_por_defecto";
+    private static final String K_ANIMATED_BG     = "animated_bg";
+    private static final String K_QUICK_SHORTCUTS = "quick_shortcuts";
 
     // Filtros pixel-art adaptados a Sea of Stars y filtrado URP real
     private static final String K_VISUAL_FILTER   = "visual_filter";      // 0..14
@@ -140,6 +143,15 @@ final class Ajustes {
     static final String[] STICK_DZ_ES = { "5%", "10%", "15% (Normal)", "20%", "25%", "30%" };
     static final int[] STICK_SENS_VALS = { 75, 100, 125, 150 };
     static final String[] STICK_SENS_ES = { "75% (Suave)", "100% (Normal)", "125% (Rápido)", "150% (Muy rápido)" };
+
+    static final String[] PERFIL_VISUAL_ES = {
+            "Personalizado",
+            "Original",
+            "Retro CRT 4:3",
+            "OLED Vívido",
+            "Suave / Ilustración",
+            "Portátil LCD"
+    };
 
     static final String[] FILTROS_ES = {
             "Original",
@@ -332,8 +344,8 @@ final class Ajustes {
             if (n < 9) ed.putInt(K_PAD_LAYOUT, 0);
             final boolean conservar = n >= 5;
             // Una sola vez: 60 FPS por defecto; después se respeta lo que se elija
-            if (!prefs(c).getBoolean("fps60_por_defecto", false)) {
-                ed.putInt(K_FPS, 60).putBoolean("fps60_por_defecto", true);
+            if (!prefs(c).getBoolean(K_FPS60_MIGRATED, false)) {
+                ed.putInt(K_FPS, 60).putBoolean(K_FPS60_MIGRATED, true);
             }
             if (!conservar) {
                 ed.putInt(K_FOV_IDX, 3)
@@ -409,6 +421,10 @@ final class Ajustes {
             sb.append("introVista=").append(introVista(c) ? 1 : 0).append('\n');
             sb.append("profileApplied=").append(p.getBoolean(K_PROFILE_APPLIED, false) ? 1 : 0).append('\n');
             sb.append("quickLoadSlot=").append(pendingQuickLoad(c)).append('\n');
+            sb.append("lastVersion=").append(limpiarLineaIni(p.getString(K_LAST_VERSION, ""))).append('\n');
+            sb.append("fps60Migrated=").append(p.getBoolean(K_FPS60_MIGRATED, false) ? 1 : 0).append('\n');
+            sb.append("animatedBg=").append(fondoAnimado(c) ? 1 : 0).append('\n');
+            sb.append("quickShortcuts=").append(atajosGuardado(c) ? 1 : 0).append('\n');
 
             byte[] data = sb.toString().getBytes(StandardCharsets.UTF_8);
             File out = archivoIni(c);
@@ -530,6 +546,10 @@ final class Ajustes {
                     case "introVista": ed.putBoolean(K_INTRO_VISTA, bv); changed = true; break;
                     case "profileApplied": ed.putBoolean(K_PROFILE_APPLIED, bv); changed = true; break;
                     case "quickLoadSlot": ed.putInt(K_QUICK_LOAD, Math.max(-1, Math.min(9, parseIntSafe(v)))); changed = true; break;
+                    case "lastVersion": ed.putString(K_LAST_VERSION, v); changed = true; break;
+                    case "fps60Migrated": ed.putBoolean(K_FPS60_MIGRATED, bv); changed = true; break;
+                    case "animatedBg": ed.putBoolean(K_ANIMATED_BG, bv); changed = true; break;
+                    case "quickShortcuts": ed.putBoolean(K_QUICK_SHORTCUTS, bv); changed = true; break;
                     default: break;
                 }
             }
@@ -1362,6 +1382,64 @@ final class Ajustes {
     static boolean mostrarLogrosOcultos(Context c) { return prefs(c).getBoolean(K_SHOW_HIDDEN_ACH, false); }
     static void setMostrarLogrosOcultos(Context c, boolean v) { putBool(c, K_SHOW_HIDDEN_ACH, v); }
 
+    static boolean fondoAnimado(Context c) { return prefs(c).getBoolean(K_ANIMATED_BG, true); }
+    static void setFondoAnimado(Context c, boolean v) { putBool(c, K_ANIMATED_BG, v); }
+
+    static boolean atajosGuardado(Context c) { return prefs(c).getBoolean(K_QUICK_SHORTCUTS, true); }
+    static void setAtajosGuardado(Context c, boolean v) { putBool(c, K_QUICK_SHORTCUTS, v); }
+
+    static int detectarPerfilVisual(Context c) {
+        int f = visualFilter(c);
+        int u = upscalerMode(c);
+        int s = sharpness(c);
+        boolean crt = crtEnabled(c);
+        boolean dither = ditherEnabled(c);
+        int sat = ppSaturationIdx(c);
+        int con = ppContrastIdx(c);
+        int bloom = ppBloomIdx(c);
+        if (f == 0 && u == 0 && s == 1 && !crt && !dither && sat == 2 && con == 2 && bloom == 2) return 1;
+        if (f == 2 && u == 0 && s == 1 && crt && !dither && sat == 3 && con == 3 && bloom == 2) return 2;
+        if (f == 12 && u == 0 && s == 1 && !crt && !dither && sat == 4 && con == 4 && bloom == 3) return 3;
+        if (f == 7 && u == 2 && s == 1 && !crt && !dither && sat == 3 && con == 2 && bloom == 2) return 4;
+        if (f == 3 && u == 1 && s == 1 && !crt && !dither && sat == 2 && con == 3 && bloom == 2) return 5;
+        return 0;
+    }
+
+    static void aplicarPerfilVisual(Context c, int preset) {
+        SharedPreferences.Editor ed = prefs(c).edit();
+        switch (preset) {
+            case 1: // Original
+                ed.putInt(K_VISUAL_FILTER, 0).putInt(K_UPSCALER, 0).putInt(K_SHARPNESS, 1)
+                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
+                        .putInt(K_PP_SAT, 2).putInt(K_PP_CON, 2).putInt(K_PP_BLOOM, 2);
+                break;
+            case 2: // Retro CRT 4:3
+                ed.putInt(K_VISUAL_FILTER, 2).putInt(K_UPSCALER, 0).putInt(K_SHARPNESS, 1)
+                        .putBoolean(K_CRT, true).putBoolean(K_DITHER, false)
+                        .putInt(K_PP_SAT, 3).putInt(K_PP_CON, 3).putInt(K_PP_BLOOM, 2);
+                break;
+            case 3: // OLED Vívido
+                ed.putInt(K_VISUAL_FILTER, 12).putInt(K_UPSCALER, 0).putInt(K_SHARPNESS, 1)
+                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
+                        .putInt(K_PP_SAT, 4).putInt(K_PP_CON, 4).putInt(K_PP_BLOOM, 3);
+                break;
+            case 4: // Suave / Ilustración
+                ed.putInt(K_VISUAL_FILTER, 7).putInt(K_UPSCALER, 2).putInt(K_SHARPNESS, 1)
+                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
+                        .putInt(K_PP_SAT, 3).putInt(K_PP_CON, 2).putInt(K_PP_BLOOM, 2);
+                break;
+            case 5: // Portátil LCD
+                ed.putInt(K_VISUAL_FILTER, 3).putInt(K_UPSCALER, 1).putInt(K_SHARPNESS, 1)
+                        .putBoolean(K_CRT, false).putBoolean(K_DITHER, false)
+                        .putInt(K_PP_SAT, 2).putInt(K_PP_CON, 3).putInt(K_PP_BLOOM, 2);
+                break;
+            default:
+                return;
+        }
+        ed.apply();
+        sincronizarIni(c);
+    }
+
     // Restablecimiento por sección
     static void restablecerJuego(Context c) {
         prefs(c).edit()
@@ -1388,6 +1466,7 @@ final class Ajustes {
         prefs(c).edit()
                 .putInt(K_LANGUAGE, 0)
                 .putBoolean(K_AUTO_BACKUP, false)
+                .putBoolean(K_ANIMATED_BG, true)
                 .putBoolean(K_SHOW_HIDDEN_ACH, false)
                 .putBoolean(K_SAFE_MODE, false)
                 .apply();
@@ -1422,6 +1501,7 @@ final class Ajustes {
                 .putInt(K_TOUCH, 0)
                 .putInt(K_PAD_LAYOUT, 0)
                 .putInt(K_TURBO_KEY, 0)
+                .putBoolean(K_QUICK_SHORTCUTS, true)
                 .putBoolean(K_VIBRACION, true)
                 .putInt(K_TIMED_HIT, 0)
                 .putInt(K_STICK_DZ, 2)

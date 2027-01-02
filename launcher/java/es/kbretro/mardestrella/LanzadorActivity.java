@@ -53,6 +53,8 @@ public class LanzadorActivity extends Activity {
     private boolean introActiva;
     private boolean introSaltable;
     private boolean actividadVisible;
+    private boolean recargandoRanura;
+    private Runnable tareaRecargarRanura;
     private MediaPlayer introPlayer;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable introTimeout = () -> cerrarIntro(false);
@@ -181,7 +183,7 @@ public class LanzadorActivity extends Activity {
         int ranuraMenu = getIntent() != null ? getIntent().getIntExtra("recargar_ranura", -1) : -1;
         if (ranuraMenu >= 0) {
             getIntent().removeExtra("recargar_ranura");
-            handler.postDelayed(() -> lanzarRanuraDesdeMenu(ranuraMenu), 900L); // espera a que muera el proceso :game anterior
+            programarRecargaRanura(ranuraMenu);
         } else if (savedInstanceState == null && !desdeJuego) {
             iniciarIntro();
         }
@@ -196,8 +198,23 @@ public class LanzadorActivity extends Activity {
         int ranuraMenu = intent != null ? intent.getIntExtra("recargar_ranura", -1) : -1;
         if (ranuraMenu >= 0) {
             intent.removeExtra("recargar_ranura");
-            handler.postDelayed(() -> lanzarRanuraDesdeMenu(ranuraMenu), 900L); // espera a que muera el proceso :game anterior
+            programarRecargaRanura(ranuraMenu);
         }
+    }
+
+    private void programarRecargaRanura(final int ranura) {
+        recargandoRanura = true;
+        if (tareaRecargarRanura != null) {
+            handler.removeCallbacks(tareaRecargarRanura);
+        }
+        MusicaLanzador.parar();
+        mostrarAviso(Idioma.t(this, "Cargando partida…"));
+        tareaRecargarRanura = () -> {
+            recargandoRanura = false;
+            tareaRecargarRanura = null;
+            lanzarRanuraDesdeMenu(ranura);
+        };
+        handler.postDelayed(tareaRecargarRanura, 900L); // espera a que muera el proceso :game anterior
     }
 
     /** Arranca el juego cargando la ranura elegida desde el menú rápido (nuevo proceso :game). */
@@ -220,8 +237,16 @@ public class LanzadorActivity extends Activity {
         Estilo.pantallaCompleta(this);
         refrescarTextos();
         actualizarSeleccion();
-        if (fondoVivo != null) fondoVivo.iniciar();
-        if (!introActiva) {
+        if (fondoVivo != null) {
+            if (Ajustes.fondoAnimado(this)) {
+                fondoVivo.setVisibility(View.VISIBLE);
+                fondoVivo.iniciar();
+            } else {
+                fondoVivo.parar();
+                fondoVivo.setVisibility(View.GONE);
+            }
+        }
+        if (!introActiva && !recargandoRanura) {
             MusicaLanzador.entrar(this);
             if (botones[ultimo] != null) botones[ultimo].requestFocus();
         }
@@ -234,6 +259,11 @@ public class LanzadorActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (tareaRecargarRanura != null) {
+            handler.removeCallbacks(tareaRecargarRanura);
+            tareaRecargarRanura = null;
+            recargandoRanura = false;
+        }
         Estilo.desregistrarBack(this, backCallbackToken);
         backCallbackToken = null;
         cerrarIntro(true);
@@ -316,6 +346,7 @@ public class LanzadorActivity extends Activity {
     }
 
     private void pulsar(int n) {
+        if (recargandoRanura) return;
         ultimo = n;
         actualizarSeleccion();
         switch (n) {
@@ -516,6 +547,7 @@ public class LanzadorActivity extends Activity {
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         boolean primer = event.getRepeatCount() == 0;
 
+        if (recargandoRanura) return true;
         if (introActiva) {
             if (down && primer && introSaltable
                     && (kc == KeyEvent.KEYCODE_BUTTON_B || Ajustes.esBotonCancelar(this, kc) || kc == KeyEvent.KEYCODE_BACK)) {

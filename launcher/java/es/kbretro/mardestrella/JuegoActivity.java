@@ -76,22 +76,26 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private static long ultimaVibraMs = 0L;
     private static float ultimaVibraInt = 0f;
 
+    private View cortinaInicio;
+    private boolean cortinaOculta = false;
     private FiltroOverlayView filtroOverlay;
     private FrameLayout overlayMenu;
     // Vista previa con mando: el menú se oculta y solo queda la opción que se está cambiando
     private FrameLayout capaPrevia;
     private TextView previaNombre, previaValor;
+    private boolean comparandoOriginal = false;
     private LinearLayout pestanasMenu, filasMenu;
     private HorizontalScrollView hsvPestanasMenu;
     private Estilo.SmoothScrollView scrollMenu;
     private View btnVolverMenu;
-    private TextView btnAjustesFlotante, txtFps, txtTurbo, avisoMenu, ayudaMenu, avisoJuego;
+    private TextView btnAjustesFlotante, txtFps, txtTurbo, txtEstadoMenu, avisoMenu, ayudaMenu, avisoJuego;
 
     private final List<MenuItem> itemsMenu = new ArrayList<>();
     private int seccionMenu = 0;
     private int vistaJuego = 0; // 0=principal, 1=guardar ranuras, 2=cargar ranuras
     private int filaIndice = 0;
     private int quickLoadOnStart = -1;
+    private long inicioSesionMs = 0L;
     private long ultimoAutoBackupMs = 0L;
     private boolean menuAbierto = false;
     private boolean bridgeIniciado = false;
@@ -107,6 +111,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     private long ultimoStickHMs = 0L;
     private boolean selectPulsado = false;
     private boolean startPulsado = false;
+    private final Runnable quitarCortinaTimeout = this::quitarCortinaInicioUi;
 
     // Contador FPS (Choreographer)
     private int frames = 0;
@@ -309,6 +314,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         super.onCreate(savedInstanceState);
         instancia = this;
         instanciasActivas++;
+        inicioSesionMs = SystemClock.elapsedRealtime();
         Ajustes.recargarDesdeIni(this);
         vibracionPrefCache = Ajustes.vibracion(this);
         Ajustes.migrarVersion(this);
@@ -383,6 +389,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         if (instancia == this) instancia = null;
         instanciasActivas = Math.max(0, instanciasActivas - 1);
         fpsLoopActivo = false;
+        uiHandler.removeCallbacks(quitarCortinaTimeout);
         uiHandler.removeCallbacks(iniciarBridgeDiferido);
         Estilo.desregistrarBack(this, backCallbackToken);
         backCallbackToken = null;
@@ -463,7 +470,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             Ajustes.anotarTrace(this, "09: onResume done");
             if (!bridgeIniciado) {
                 uiHandler.removeCallbacks(iniciarBridgeDiferido);
-                uiHandler.postDelayed(iniciarBridgeDiferido, quickLoadOnStart >= 0 ? 800L : 2000L);
+                uiHandler.postDelayed(iniciarBridgeDiferido, 150L);
             }
         } catch (Throwable t) {
             registrarError("onResume", t);
@@ -518,6 +525,17 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
     }
 
     private void construirOverlays() {
+        // 0. Cortina negra inicial para ocultar el keyart/splash de Unity hasta que arranque el logo o título
+        cortinaInicio = new View(this);
+        cortinaInicio.setBackgroundColor(Color.BLACK);
+        cortinaInicio.setClickable(false);
+        cortinaInicio.setFocusable(false);
+        cortinaInicio.setFocusableInTouchMode(false);
+        Estilo.sinResaltadoFocus(cortinaInicio);
+        addContentView(cortinaInicio, new ViewGroup.LayoutParams(-1, -1));
+        uiHandler.removeCallbacks(quitarCortinaTimeout);
+        uiHandler.postDelayed(quitarCortinaTimeout, 2400L);
+
         // 1. Filtro / shader visual en tiempo real (no interactivo, debajo de HUD y Menú Rápido)
         filtroOverlay = new FiltroOverlayView(this);
         addContentView(filtroOverlay, new ViewGroup.LayoutParams(-1, -1));
@@ -605,6 +623,13 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         cab.addView(hsvPestanasMenu, new LinearLayout.LayoutParams(0, -2, 1f));
         card.addView(cab, new LinearLayout.LayoutParams(-1, -2));
 
+        txtEstadoMenu = Estilo.texto(this, "", 10.5f, Estilo.TENUE, false);
+        txtEstadoMenu.setGravity(Gravity.CENTER);
+        txtEstadoMenu.setSingleLine(true);
+        LinearLayout.LayoutParams lpEst = new LinearLayout.LayoutParams(-1, -2);
+        lpEst.topMargin = Estilo.dp(this, 3);
+        card.addView(txtEstadoMenu, lpEst);
+
         scrollMenu = new Estilo.SmoothScrollView(this);
         filasMenu = new LinearLayout(this);
         filasMenu.setOrientation(LinearLayout.VERTICAL);
@@ -633,6 +658,43 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         int[] tam = Estilo.tamanoPanel(this, true);
         overlayMenu.addView(card, new FrameLayout.LayoutParams(tam[0], tam[1], Gravity.CENTER));
         addContentView(overlayMenu, new ViewGroup.LayoutParams(-1, -1));
+    }
+
+    /** Oculta la cortina negra de arranque en cuanto Unity inicia el logo o la pantalla de título. */
+    public static void ocultarCortinaInicio() {
+        JuegoActivity act = instancia;
+        if (act == null) return;
+        act.uiHandler.post(act::quitarCortinaInicioUi);
+    }
+
+    private void quitarCortinaInicioUi() {
+        if (cortinaOculta) return;
+        cortinaOculta = true;
+        uiHandler.removeCallbacks(quitarCortinaTimeout);
+        if (cortinaInicio == null) return;
+        cortinaInicio.animate().cancel();
+        cortinaInicio.animate().alpha(0f).setDuration(160L)
+                .withEndAction(() -> {
+                    if (cortinaInicio != null) cortinaInicio.setVisibility(View.GONE);
+                }).start();
+    }
+
+    private void actualizarEstadoMenu() {
+        if (txtEstadoMenu == null) return;
+        int batPct = -1;
+        try {
+            android.os.BatteryManager bm = (android.os.BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+            if (bm != null) {
+                int p = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                if (p >= 0 && p <= 100) batPct = p;
+            }
+        } catch (Throwable ignored) {}
+        String hora = new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date());
+        long mins = Math.max(0L, (SystemClock.elapsedRealtime() - inicioSesionMs) / 60_000L);
+        StringBuilder sb = new StringBuilder();
+        if (batPct >= 0) sb.append("🔋 ").append(batPct).append("%  ·  ");
+        sb.append(hora).append("  ·  ⏱ ").append(mins).append('m');
+        txtEstadoMenu.setText(sb.toString());
     }
 
     /** Muestra un aviso breve flotante en la parte superior desde libmardestrella.so (JNI). */
@@ -727,6 +789,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
             overlayMenu.setVisibility(View.VISIBLE);
             overlayMenu.bringToFront();
         }
+        actualizarEstadoMenu();
         pintarSeccionMenu();
         if (overlayMenu != null) {
             overlayMenu.post(() -> {
@@ -982,6 +1045,19 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     public int leer() { return Ajustes.pixelStretch(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setPixelStretch(c, v == 1); aplicarLive(); }
                 });
+                filaOpcion(Idioma.t(c, "Perfil visual rápido"), Idioma.ta(c, Ajustes.PERFIL_VISUAL_ES), new Valor() {
+                    public int leer() { return Ajustes.detectarPerfilVisual(c); }
+                    public void poner(int v) {
+                        if (v > 0) {
+                            Ajustes.aplicarPerfilVisual(c, v);
+                            aplicarLive();
+                            uiHandler.post(() -> {
+                                pintarSeccionMenu();
+                                actualizarVistaPrevia();
+                            });
+                        }
+                    }
+                });
                 filaOpcion(Idioma.t(c, "Filtro visual"), Idioma.ta(c, Ajustes.FILTROS_ES), new Valor() {
                     public int leer() { return Ajustes.visualFilter(c); }
                     public void poner(int v) { Ajustes.setVisualFilter(c, v); aplicarLive(); }
@@ -1076,6 +1152,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     public int leer() { return Ajustes.turboKey(c); }
                     public void poner(int v) { Ajustes.setTurboKey(c, v); }
                 });
+                filaOpcion(Idioma.t(c, "Atajos Select + L1/R1"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.atajosGuardado(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setAtajosGuardado(c, v == 1); }
+                });
                 filaOpcion(Idioma.t(c, "Vibración"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.vibracion(c) ? 1 : 0; }
                     public void poner(int v) {
@@ -1149,6 +1229,10 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                 filaOpcion(Idioma.t(c, "Auto-backup al salir"), Idioma.ta(c, "No", "Sí"), new Valor() {
                     public int leer() { return Ajustes.autoBackup(c) ? 1 : 0; }
                     public void poner(int v) { Ajustes.setAutoBackup(c, v == 1); }
+                });
+                filaOpcion(Idioma.t(c, "Fondo animado del lanzador"), Idioma.ta(c, "No", "Sí"), new Valor() {
+                    public int leer() { return Ajustes.fondoAnimado(c) ? 1 : 0; }
+                    public void poner(int v) { Ajustes.setFondoAnimado(c, v == 1); }
                 });
                 botonAccion(Idioma.t(c, "📱  Aplicar perfil detectado") + " (" + perfil.nombre + ")", false, () -> {
                     Ajustes.aplicarPerfilDetectado(c);
@@ -1359,7 +1443,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         linea.addView(previaValor, new LinearLayout.LayoutParams(-2, -2));
         tarjeta.addView(linea, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView ayuda = Estilo.texto(this, Idioma.t(this, "◀▶ Cambiar   ▲▼ Otra opción   A/B Volver"),
+        TextView ayuda = Estilo.texto(this, Idioma.t(this, "◀▶ Cambiar   ▲▼ Otra opción   X/Y Original   A/B Volver"),
                 10f, Color.rgb(206, 216, 232), false);
         ayuda.setGravity(Gravity.CENTER);
         tarjeta.addView(ayuda, new LinearLayout.LayoutParams(-1, -2));
@@ -1372,6 +1456,7 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         capaPrevia.addView(tarjeta, lp);
         addContentView(capaPrevia, new ViewGroup.LayoutParams(-1, -1));
         overlayMenu.setVisibility(View.INVISIBLE);
+        comparandoOriginal = false;
         actualizarVistaPrevia();
         // El juego tiene que dibujar para que se vean los cambios; los controles siguen bloqueados
         try {
@@ -1381,6 +1466,11 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private void cerrarVistaPrevia() {
         if (!enVistaPrevia()) return;
+        if (comparandoOriginal) {
+            comparandoOriginal = false;
+            if (filtroOverlay != null) filtroOverlay.setVisibility(View.VISIBLE);
+            aplicarLive();
+        }
         ViewGroup padre = (ViewGroup) capaPrevia.getParent();
         if (padre != null) padre.removeView(capaPrevia);
         capaPrevia = null;
@@ -1396,7 +1486,9 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
         if (!enVistaPrevia() || !filaEsOpcion(filaIndice)) return;
         ViewGroup fila = (ViewGroup) itemsMenu.get(filaIndice).view;
         previaNombre.setText(((TextView) fila.getChildAt(0)).getText());
-        previaValor.setText(((TextView) fila.getChildAt(1)).getText());
+        previaValor.setText(comparandoOriginal
+                ? Idioma.t(this, "ORIGINAL (X/Y volver)")
+                : ((TextView) fila.getChildAt(1)).getText());
     }
 
     private void enfocarFilaActual() {
@@ -1429,6 +1521,11 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
 
     private void cambiarFilaActual(int delta) {
         if (itemsMenu.isEmpty() || filaIndice < 0 || filaIndice >= itemsMenu.size()) return;
+        if (comparandoOriginal) {
+            comparandoOriginal = false;
+            if (filtroOverlay != null) filtroOverlay.setVisibility(View.VISIBLE);
+            aplicarLive();
+        }
         MenuItem it = itemsMenu.get(filaIndice);
         if (delta > 0 && it.onNext != null) it.onNext.run();
         else if (delta < 0 && it.onPrev != null) it.onPrev.run();
@@ -1635,8 +1732,38 @@ public class JuegoActivity extends Activity implements IUnityPlayerLifecycleEven
                     }
                     return true;
                 }
+                if (enVistaPrevia() && (kc == KeyEvent.KEYCODE_BUTTON_X || kc == KeyEvent.KEYCODE_BUTTON_Y)) {
+                    if (primerPulso && now - ultimoAccionMs >= 110L) {
+                        ultimoAccionMs = now;
+                        comparandoOriginal = !comparandoOriginal;
+                        if (filtroOverlay != null) {
+                            filtroOverlay.setVisibility(comparandoOriginal ? View.GONE : View.VISIBLE);
+                        }
+                        if (comparandoOriginal) {
+                            MardestrellaBridge.previewOriginal(this, true);
+                        } else {
+                            aplicarLive();
+                        }
+                        actualizarVistaPrevia();
+                    }
+                    return true;
+                }
             }
             return true;
+        }
+
+        // Atajos rápidos de guardado / carga (Select + R1 / Select + L1)
+        if (down && primerPulso && selectPulsado && Ajustes.atajosGuardado(this)) {
+            if (kc == KeyEvent.KEYCODE_BUTTON_R1) {
+                MardestrellaBridge.quickSave(-1);
+                mostrarAvisoJuego("💾 " + Idioma.t(this, "Guardado rápido…"));
+                return true;
+            }
+            if (kc == KeyEvent.KEYCODE_BUTTON_L1) {
+                if (Ajustes.tienePartidasGuardadas(this)) cargarDesdeTitulo(0);
+                else mostrarAvisoJuego(Idioma.t(this, "No hay partidas guardadas todavía."));
+                return true;
+            }
         }
 
         // Atajo rápido de Turbo en juego (L3 / R3 / L2)

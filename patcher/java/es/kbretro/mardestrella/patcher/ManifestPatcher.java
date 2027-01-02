@@ -211,6 +211,12 @@ public final class ManifestPatcher {
                         continue;
                     }
                 }
+                if ("meta-data".equals(tag)) {
+                    Attr na = n.findAttr(sp, "name");
+                    if (na != null && "unity.splash-enable".equals(sp.get(na.data))) {
+                        n.setBoolAttr(sp, "value", false);
+                    }
+                }
             }
             keptAppChildren.add(ch);
         }
