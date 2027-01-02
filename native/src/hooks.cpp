@@ -131,7 +131,7 @@ void CrashSignalHandler(int sig, siginfo_t* info, void* ctx) {
         char buf[1024];
         std::size_t pos = 0;
         buf[0] = '\0';
-        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.39 signal=");
+        SafeAppendStr(buf, sizeof(buf), pos, "[native] Mardestrella v1.0.40 signal=");
         SafeAppendDec(buf, sizeof(buf), pos, sig);
         SafeAppendStr(buf, sizeof(buf), pos, " code=");
         SafeAppendDec(buf, sizeof(buf), pos, info ? info->si_code : 0);
@@ -218,35 +218,34 @@ void (*fnUrpSetUpscalingFilter)(void* self, int filter, const void* method) = nu
 void (*fnUrpSetUpscaleMethod)(void* self, int legacy, const void* method) = nullptr; // fork antiguo
 void (*fnUrpSetMsaa)(void* self, int count, const void* method) = nullptr;
 
-// ===== Filtro de escalado final de la cámara pixel-perfect =====
-// 0 = Pixel-AA (Retro AA): escala entera + bilineal del sobrante
-// 1 = Píxel Puro (Point): vecino más cercano en todo el escalado
-// 2 = Suave (Bilineal): bilineal directo de toda la imagen
+// ===== Filtro de escalado final (Eclipse URP) =====
+// upscalerMode: 0 = Pixel-AA (UpscaleMethod.PixelAA=2), 1 = Píxel Puro (Point=0), 2 = Suave (Bilinear=1)
 il2cpp::Class* g_clsPpc = nullptr;
 il2cpp::Class* g_clsSosPpc = nullptr;
 il2cpp::Class* g_clsCamResCtrl = nullptr;
-std::size_t g_offPpcFilterMode = 0;      // PixelPerfectCamera.m_FilterMode (0=RetroAA, 1=Point)
-bool g_hasPpcFilterMode = false;
-std::size_t g_offPpcUpscaleFilter = 0;   // m_UpscaleFilter / upscaleFilter (0=Point, 1=Bilinear)
-bool g_hasPpcUpscaleFilter = false;
-std::size_t g_offSosFilterMode = 0;      // SosPixelPerfectCamera / CameraResolutionController (0=Point, 1=Bilinear)
-bool g_hasSosFilterMode = false;
-std::size_t g_offCamResFilterMode = 0;
-bool g_hasCamResFilterMode = false;
-uint8_t (*origPpcRequiresUpscalePass)(void* self, const void* method) = nullptr;
+int32_t (*origUrpGetUpscaleMethod)(void* self, const void* method) = nullptr;
+int32_t (*origPpcGetFinalBlitFilter)(void* self, const void* method) = nullptr;
 
-// Textura/RenderTexture: filterMode (FilterMode: 0=Point, 1=Bilinear)
-void (*fnTextureSetFilterMode)(void* tex, int mode, const void* method) = nullptr;
-int (*fnTextureGetWidth)(void* tex, const void* method) = nullptr;
-int (*fnTextureGetHeight)(void* tex, const void* method) = nullptr;
-std::size_t g_offRTHandleRT = 0;
-bool g_hasRTHandleRT = false;
+// RenderTargetBufferSystem: hardware FilterMode del RT de color principal (0=Point, 1=Bilinear)
+std::size_t g_offRtbsFilterMode = 0;
+bool g_hasRtbsFilterMode = false;
+void (*fnRtbsClear)(void* self, void* cmd, const void* method) = nullptr;
+void (*origRtbsInit)(void* self, void* cmd, const void* method) = nullptr;
 
-// FinalBlitPass: blit final del renderer 2D a la pantalla
-il2cpp::Class* g_clsFinalBlitPass = nullptr;
-std::size_t g_offFinalBlitSource = 0;    // RTHandle m_Source
-bool g_hasFinalBlitSource = false;
-void (*origFinalBlitExecute)(void* self, void* context, void* renderingData, const void* method) = nullptr;
+// EclipseDeferredRenderer / EclipseFinalBlitPass: pase final real de Sea of Stars
+std::size_t g_offEclipseColorBufSys = 0;
+bool g_hasEclipseColorBufSys = false;
+void (*origEclipseSetup)(void* self, void* context, void* renderingData, const void* method) = nullptr;
+void (*origEclipseFinish)(void* self, void* cmd, const void* method) = nullptr;
+void (*origEclipseFinalBlitExecute)(void* self, void* context, void* renderingData, const void* method) = nullptr;
+void (*origEclipseFinalBlitExecNew)(void* self, void* context, void* renderingData, const void* method) = nullptr;
+
+// RenderingData.cameraData.upscaleMethod (offsets de struct IL2CPP: restar cabecera de 16 bytes)
+std::size_t g_offRdCameraData = 0;
+bool g_hasRdCameraData = false;
+std::size_t g_offCdUpscaleMethod = 0;
+bool g_hasCdUpscaleMethod = false;
+std::atomic<int> g_lastLoggedUpscale{-1};
 
 // Resolved URP camera AA methods (FXAA / SMAA High for HD smoothing)
 void* (*fnGetCamData)(void* cam, const void* method) = nullptr;
@@ -338,11 +337,16 @@ void (*origTitleScreenOnEnable)(void* self, const void* method) = nullptr;
 
 std::size_t g_offCoachmarkText = 0;
 bool g_hasCoachmarkText = false;
+std::size_t g_offTextLocTmp = 0;
+bool g_hasTextLocTmp = false;
 il2cpp::String* (*fnTmpGetText)(void* tmp, const void* method) = nullptr;
 void (*fnTmpSetText)(void* tmp, il2cpp::String* text, const void* method) = nullptr;
-void (*origCoachmarkInit)(void* self, void* locId, void* player, uint8_t useUI, const void* method) = nullptr;
+void (*origCoachmarkInit)(void* self, void* locId, void* player, void* textProcessor, const void* method) = nullptr;
 void (*origCoachmarkOnCtrl)(void* self, void* controller, const void* method) = nullptr;
 void (*origCoachmarkOnEnable)(void* self, const void* method) = nullptr;
+il2cpp::String* (*origInputGetBtnTag)(void* self, void* controller, il2cpp::String* actionName, void* specifiedPlayer, const void* method) = nullptr;
+void (*origTextLocSetInternal)(void* self, il2cpp::String* text, const void* method) = nullptr;
+void (*origTmpSetTextInternal)(void* self, il2cpp::String* sourceText, const void* method) = nullptr;
 
 void* (*fnLevelMgrGetDef)(void* self, il2cpp::String* levelRefGuid, const void* method) = nullptr;
 il2cpp::String* (*fnLevelMgrGetCurrentLevel)(void* self, const void* method) = nullptr;
@@ -489,43 +493,26 @@ bool IsQuickMenuSuppressingPause() {
     return false;
 }
 
-// ===== Escalado final pixel-perfect (Point / Retro AA / Bilineal) =====
-inline bool PfPointWanted() {
-    return config::g.upscalerMode.load(std::memory_order_relaxed) == 1;
+// ===== Escalado final Eclipse URP (Point / Bilineal / Pixel-AA) =====
+// UpscaleMethod en Sea of Stars: 0 = Point, 1 = Bilinear, 2 = PixelAA
+inline int32_t PfWantedUpscaleMethod() {
+    const int m = config::g.upscalerMode.load(std::memory_order_relaxed);
+    return (m == 1) ? 0 : (m == 2 ? 1 : 2);
 }
 
-// FilterMode para la textura que blitea FinalBlitPass: 0=Point, 1=Bilinear
-inline int PfFinalFilterMode() {
-    return PfPointWanted() ? 0 : 1;
+// FilterMode hardware para _SourceTex: 0 = Point (Píxel Puro), 1 = Bilinear (Pixel-AA y Suave)
+inline int32_t PfFinalFilterMode() {
+    return (config::g.upscalerMode.load(std::memory_order_relaxed) == 1) ? 0 : 1;
 }
 
-void PfSetTextureFilter(void* texture, int mode) {
-    if (!texture || !fnTextureSetFilterMode || !IsUnityObjectAlive(texture)) return;
-    fnTextureSetFilterMode(texture, mode, nullptr);
-}
-
-void PfWriteFilterInt(void* obj, std::size_t off, bool present, bool pointIsOne) {
-    if (!obj || !present) return;
-    const bool point = PfPointWanted();
-    const int32_t val = pointIsOne ? (point ? 1 : 0) : (point ? 0 : 1);
-    int32_t& f = FieldAt<int32_t>(obj, off);
-    if (f != val) f = val;
-}
-
-// PixelPerfectCamera: m_FilterMode (0=RetroAA, 1=Point) y, si existe, m_UpscaleFilter (0=Point, 1=Bilinear).
-void ApplyPixelPerfectFilterToPpc(void* ppc) {
-    if (!ppc || !IsUnityObjectAlive(ppc)) return;
-    PfWriteFilterInt(ppc, g_offPpcFilterMode, g_hasPpcFilterMode, true);
-    PfWriteFilterInt(ppc, g_offPpcUpscaleFilter, g_hasPpcUpscaleFilter, false);
-}
-
-// SosPixelPerfectCamera / CameraResolutionController: campos candidatos con semántica FilterMode (0=Point, 1=Bilinear).
-void ApplyAuxPpcFilter(void* obj) {
-    if (!obj || !il2cpp::g.object_get_class) return;
-    if (g_clsSosPpc && il2cpp::IsInstanceOf(obj, g_clsSosPpc)) {
-        PfWriteFilterInt(obj, g_offSosFilterMode, g_hasSosFilterMode, false);
-    } else if (g_clsCamResCtrl && il2cpp::IsInstanceOf(obj, g_clsCamResCtrl)) {
-        PfWriteFilterInt(obj, g_offCamResFilterMode, g_hasCamResFilterMode, false);
+void ForceCameraDataUpscale(void* renderingData) {
+    if (!renderingData || !g_hasRdCameraData || !g_hasCdUpscaleMethod) return;
+    if (g_offRdCameraData < 16 || g_offCdUpscaleMethod < 16) return;
+    const std::size_t off = (g_offRdCameraData - 16) + (g_offCdUpscaleMethod - 16);
+    int32_t& field = FieldAt<int32_t>(renderingData, off);
+    if (field >= 0 && field <= 2) {
+        const int32_t want = PfWantedUpscaleMethod();
+        if (field != want) field = want;
     }
 }
 
@@ -545,19 +532,17 @@ void ApplyUrpSettingsIfNeeded() {
     }
 
     const int effectiveMode = config::g.upscalerMode.load(std::memory_order_relaxed);
-    // El filtro real se aplica sobre el blit final pixel-perfect (HookFinalBlitExecute + ApplyPixelPerfectFilterToPpc).
-    // upscalingFilter de URP solo actúa con renderScale < 1; se deja coherente por si el juego lo bajara.
-    const int urpFilter = (effectiveMode == 1) ? 2 : 1; // Point / Linear
+    const int32_t wantedMethod = PfWantedUpscaleMethod();
     // Sea of Stars' custom URP 2D renderer / stripped Android build corrupts
     // tilemap & lighting buffers (cyan/magenta) when MSAA > 1 or FXAA/SMAA is forced.
     const int msaa = 1;
     const int32_t aaMode = 0; // None
     const int32_t aaQual = 0; // Low
-    if (fnUrpSetUpscalingFilter) {
+    if (fnUrpSetUpscaleMethod) {
+        fnUrpSetUpscaleMethod(rp, wantedMethod, nullptr);
+    } else if (fnUrpSetUpscalingFilter) {
+        const int urpFilter = (effectiveMode == 1) ? 2 : 1; // Point / Linear
         fnUrpSetUpscalingFilter(rp, urpFilter, nullptr);
-    } else if (fnUrpSetUpscaleMethod) {
-        const int legacy = (effectiveMode == 1) ? 0 : (effectiveMode == 2 ? 1 : 2);
-        fnUrpSetUpscaleMethod(rp, legacy, nullptr);
     }
     if (fnUrpSetMsaa) {
         fnUrpSetMsaa(rp, msaa, nullptr);
@@ -572,9 +557,8 @@ void ApplyUrpSettingsIfNeeded() {
         }
         g_lastAppliedCam = cam;
     }
-    ApplyPixelPerfectFilterToPpc(g_gamePpc.load(std::memory_order_relaxed));
-    LOGI("Applied URP settings: scale=1.00 urpFilter=%d upscaler=%d (point=%d) msaa=%d aa=%d/%d",
-         urpFilter, effectiveMode, PfPointWanted() ? 1 : 0, msaa, aaMode, aaQual);
+    LOGI("Applied URP settings: scale=1.00 upscaleMethod=%d upscaler=%d filterMode=%d msaa=%d aa=%d/%d",
+         wantedMethod, effectiveMode, PfFinalFilterMode(), msaa, aaMode, aaQual);
 }
 
 void HookScreenGetSafeAreaInjected(Rect* out) {
@@ -2037,57 +2021,71 @@ void FitPixelPerfectCamera(void* ppc) {
     if (g_hasPpcStretch) {
         FieldAt<uint8_t>(ppc, g_offPpcStretch) = config::g.pixelStretch.load(std::memory_order_relaxed) ? 1 : 0;
     }
-    ApplyPixelPerfectFilterToPpc(ppc);
 }
 
-// Pixel-AA (Retro AA) necesita el paso intermedio de escala entera; Point y Bilineal van directos.
-uint8_t HookPpcRequiresUpscalePass(void* self, const void* method) {
+int32_t HookUrpGetUpscaleMethod(void* self, const void* method) {
     (void)self; (void)method;
-    return (config::g.upscalerMode.load(std::memory_order_relaxed) == 0) ? 1 : 0;
+    return PfWantedUpscaleMethod();
 }
 
-// Fija el filterMode de la textura que blitea FinalBlitPass (escalado final real).
-void HookFinalBlitExecute(void* self, void* context, void* renderingData, const void* method) {
-    if (self && g_hasFinalBlitSource && g_hasRTHandleRT && il2cpp::g.object_get_class) {
-        void* src = FieldAt<void*>(self, g_offFinalBlitSource);
-        if (src) {
-            static il2cpp::Class* s_cachedRtCls = nullptr;
-            static std::size_t s_cachedRtOff = 0;
-            static bool s_cachedRtOk = false;
-            il2cpp::Class* cls = il2cpp::g.object_get_class(src);
-            if (cls != s_cachedRtCls) {
-                s_cachedRtCls = cls;
-                s_cachedRtOff = g_offRTHandleRT;
-                s_cachedRtOk = cls && il2cpp::FindFieldOffsetHierarchy(cls, "m_RT", s_cachedRtOff);
-            }
-            if (s_cachedRtOk) {
-                void* rt = FieldAt<void*>(src, s_cachedRtOff);
-                if (rt && IsUnityObjectAlive(rt)) {
-                    const Vec2Int sc = CurrentScreen();
-                    const int w = fnTextureGetWidth ? fnTextureGetWidth(rt, nullptr) : 0;
-                    const int h = fnTextureGetHeight ? fnTextureGetHeight(rt, nullptr) : 0;
-                    // Solo el objetivo del juego (RT del pixel-perfect); no tocar un objetivo a resolución completa (UI).
-                    if (w > 0 && h > 0 && (!sc.IsValid() || w < sc.x || h < sc.y)) {
-                        PfSetTextureFilter(rt, PfFinalFilterMode());
-                    }
-                }
-            }
+int32_t HookPpcGetFinalBlitFilter(void* self, const void* method) {
+    (void)self; (void)method;
+    return PfFinalFilterMode();
+}
+
+void HookRtbsInit(void* self, void* cmd, const void* method) {
+    if (self && g_hasRtbsFilterMode) {
+        FieldAt<int32_t>(self, g_offRtbsFilterMode) = PfFinalFilterMode();
+    }
+    origRtbsInit(self, cmd, method);
+}
+
+void HookEclipseSetup(void* self, void* context, void* renderingData, const void* method) {
+    ForceCameraDataUpscale(renderingData);
+    origEclipseSetup(self, context, renderingData, method);
+    if (self && g_hasEclipseColorBufSys && g_hasRtbsFilterMode) {
+        void* cbs = FieldAt<void*>(self, g_offEclipseColorBufSys);
+        if (cbs) {
+            FieldAt<int32_t>(cbs, g_offRtbsFilterMode) = PfFinalFilterMode();
         }
     }
-    origFinalBlitExecute(self, context, renderingData, method);
+}
+
+void HookEclipseFinish(void* self, void* cmd, const void* method) {
+    origEclipseFinish(self, cmd, method);
+    if (self && cmd && g_hasEclipseColorBufSys && g_hasRtbsFilterMode && fnRtbsClear) {
+        void* cbs = FieldAt<void*>(self, g_offEclipseColorBufSys);
+        const int32_t want = PfFinalFilterMode();
+        if (cbs && FieldAt<int32_t>(cbs, g_offRtbsFilterMode) != want) {
+            FieldAt<int32_t>(cbs, g_offRtbsFilterMode) = want;
+            fnRtbsClear(cbs, cmd, nullptr);
+        }
+    }
+}
+
+void HookEclipseFinalBlitExecute(void* self, void* context, void* renderingData, const void* method) {
+    ForceCameraDataUpscale(renderingData);
+    const int cur = config::g.upscalerMode.load(std::memory_order_relaxed);
+    if (g_lastLoggedUpscale.exchange(cur, std::memory_order_relaxed) != cur) {
+        LOGI("EclipseFinalBlitPass active: upscalerMode=%d upscaleMethod=%d filterMode=%d",
+             cur, PfWantedUpscaleMethod(), PfFinalFilterMode());
+    }
+    origEclipseFinalBlitExecute(self, context, renderingData, method);
+}
+
+void HookEclipseFinalBlitExecNew(void* self, void* context, void* renderingData, const void* method) {
+    ForceCameraDataUpscale(renderingData);
+    origEclipseFinalBlitExecNew(self, context, renderingData, method);
 }
 
 Vec2Int HookPpcOffscreenRTSize(void* self, const void* method) {
     FitPixelPerfectCamera(self);
-    const Vec2Int r = origPpcOffscreenRTSize(self, method);
-    ApplyPixelPerfectFilterToPpc(self);
-    return r;
+    return origPpcOffscreenRTSize(self, method);
 }
 
 void HookPpcUpdateCamera(void* self, const void* method) {
     FitPixelPerfectCamera(self);
     origPpcUpdateCamera(self, method);
-    ApplyPixelPerfectFilterToPpc(self);
 }
 
 void HookSosDoThing(void* self, const void* method) {
@@ -2103,7 +2101,6 @@ void HookSosDoThing(void* self, const void* method) {
         }
     }
     origSosDoThing(self, method);
-    ApplyAuxPpcFilter(self);
 }
 
 void HookCamResDoThing(void* self, const void* method) {
@@ -2119,7 +2116,6 @@ void HookCamResDoThing(void* self, const void* method) {
         }
     }
     origCamResDoThing(self, method);
-    ApplyAuxPpcFilter(self);
 }
 
 void HookUiApplyLetterbox(void* self, Vec2Int res, const void* method) {
@@ -2384,77 +2380,140 @@ void HookTitleScreenOnEnable(void* self, const void* method) {
     NotifyGameReadyOnce();
 }
 
-// v1.0.15: Hide broken <SPRITE="MOBILEBUTTONS" NAME="UI_BACK"> coachmark tag (or replace cleanly in touch mode)
+static std::string ToLowerAscii(const std::string& in) {
+    std::string low = in;
+    for (char& ch : low) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return low;
+}
+
+static std::string CollapseSpaces(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    bool prevSpace = true;
+    for (char ch : in) {
+        const bool isSp = (ch == ' ' || ch == '\t');
+        if (isSp) {
+            if (!prevSpace) out.push_back(' ');
+            prevSpace = true;
+        } else {
+            out.push_back(ch);
+            prevSpace = false;
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+// Elimina etiquetas rotas <sprite="mobileButtons" ...> / UI_Back / MissingButtons
+// sin insertar '↩' (que no existe en la fuente pixel de Sea of Stars).
+il2cpp::String* SanitizeSpriteTags(il2cpp::String* value) {
+    if (!value || !il2cpp::g.string_new) return value;
+    std::string txt = il2cpp::StringToUtf8(value);
+    if (txt.find('<') == std::string::npos) return value;
+    std::string low = ToLowerAscii(txt);
+    if (low.find("<sprite") == std::string::npos) return value;
+
+    bool changed = false;
+    size_t pos = 0;
+    while (pos < low.size()) {
+        const size_t open = low.find("<sprite", pos);
+        if (open == std::string::npos) break;
+        const size_t close = low.find('>', open);
+        if (close == std::string::npos) break;
+        const std::string tagLow = low.substr(open, close - open + 1);
+        const bool isMobile = tagLow.find("mobilebuttons") != std::string::npos;
+        const bool isBack = tagLow.find("ui_back") != std::string::npos;
+        const bool isMissing = tagLow.find("missingbuttons") != std::string::npos;
+        if (isMobile || isBack || isMissing) {
+            const char* repl = (isMissing && isBack) ? "(B)" : "";
+            txt.replace(open, close - open + 1, repl);
+            low.replace(open, close - open + 1, repl);
+            changed = true;
+            pos = open + std::strlen(repl);
+        } else {
+            pos = close + 1;
+        }
+    }
+    if (!changed) return value;
+    const std::string cleaned = CollapseSpaces(txt);
+    il2cpp::String* result = il2cpp::g.string_new(cleaned.c_str());
+    return result ? result : value;
+}
+
+// v1.0.40: CoachmarkAction.text es Sabotage.Localization.TextLocalizer (no TMP_Text)
 void SanitizeCoachmarkAction(void* self) {
     if (!self || !g_hasCoachmarkText || !fnTmpGetText) return;
-    void* tmp = FieldAt<void*>(self, g_offCoachmarkText);
+    void* loc = FieldAt<void*>(self, g_offCoachmarkText);
+    if (!IsUnityObjectAlive(loc)) return;
+    void* tmp = g_hasTextLocTmp ? FieldAt<void*>(loc, g_offTextLocTmp) : nullptr;
+    if (!IsUnityObjectAlive(tmp)) tmp = loc;
     if (!IsUnityObjectAlive(tmp)) return;
+
     il2cpp::String* sObj = fnTmpGetText(tmp, nullptr);
     if (!sObj) return;
     const std::string txt = il2cpp::StringToUtf8(sObj);
     if (txt.empty()) return;
 
-    std::string low = txt;
-    for (char& ch : low) {
-        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
-    }
+    const std::string low = ToLowerAscii(txt);
     if (low.find("<sprite") == std::string::npos) return;
-    if (low.find("mobilebuttons") == std::string::npos && low.find("ui_back") == std::string::npos) return;
+    if (low.find("mobilebuttons") == std::string::npos
+        && low.find("ui_back") == std::string::npos
+        && low.find("missingbuttons") == std::string::npos) {
+        return;
+    }
 
     if (config::g.touchMode.load(std::memory_order_relaxed) == 2) {
         HideUnityObject(self);
         return;
     }
-    if (fnTmpSetText && il2cpp::g.string_new) {
-        std::string cleaned;
-        cleaned.reserve(txt.size());
-        bool inTag = false;
-        for (char ch : txt) {
-            if (ch == '<') { inTag = true; continue; }
-            if (inTag) { if (ch == '>') inTag = false; continue; }
-            cleaned.push_back(ch);
+    if (fnTmpSetText) {
+        il2cpp::String* cleaned = SanitizeSpriteTags(sObj);
+        if (cleaned && cleaned != sObj) {
+            fnTmpSetText(tmp, cleaned, nullptr);
         }
-        while (!cleaned.empty() && (cleaned.front() == ' ' || cleaned.front() == '\t')) cleaned.erase(cleaned.begin());
-        while (!cleaned.empty() && (cleaned.back() == ' ' || cleaned.back() == '\t')) cleaned.pop_back();
-        const std::string finalTxt = cleaned.empty() ? "↩" : (std::string("↩ ") + cleaned);
-        il2cpp::String* newStr = il2cpp::g.string_new(finalTxt.c_str());
-        if (newStr) fnTmpSetText(tmp, newStr, nullptr);
     }
 }
 
-// El botón táctil "Atrás" escribe su etiqueta <sprite ...UI_Back> en textos que no la
-// interpretan. Se cambia por una flecha al asignar el texto, venga de donde venga.
 void (*origTmpTextAssign)(void* self, il2cpp::String* value, const void* method) = nullptr;
 void (*origUiTextAssign)(void* self, il2cpp::String* value, const void* method) = nullptr;
 
-il2cpp::String* ReplaceBackSprite(il2cpp::String* value) {
-    if (!value || !il2cpp::g.string_new) return value;
-    std::string txt = il2cpp::StringToUtf8(value);
-    if (txt.find('<') == std::string::npos) return value;
-    std::string low = txt;
-    for (char& ch : low) {
-        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+il2cpp::String* HookInputGetBtnTag(void* self, void* controller, il2cpp::String* actionName, void* specifiedPlayer, const void* method) {
+    il2cpp::String* res = origInputGetBtnTag(self, controller, actionName, specifiedPlayer, method);
+    if (!res || !il2cpp::g.string_new) return res;
+    const std::string low = ToLowerAscii(il2cpp::StringToUtf8(res));
+    if (low.find("mobilebuttons") != std::string::npos
+        || (low.find("<sprite") != std::string::npos && low.find("ui_back") != std::string::npos)) {
+        return il2cpp::g.string_new("");
     }
-    const size_t mark = low.find("ui_back");
-    if (mark == std::string::npos) return value;
-    const size_t open = low.rfind("<sprite", mark);
-    const size_t close = low.find('>', mark);
-    if (open == std::string::npos || close == std::string::npos) return value;
-    txt.replace(open, close - open + 1, "\xE2\x86\xA9");
-    il2cpp::String* result = il2cpp::g.string_new(txt.c_str());
-    return result ? result : value;
+    if (low.find("missingbuttons") != std::string::npos) {
+        const std::string actLow = actionName ? ToLowerAscii(il2cpp::StringToUtf8(actionName)) : "";
+        if (actLow.find("ui_back") != std::string::npos) return il2cpp::g.string_new("(B)");
+        if (actLow.find("ui_confirm") != std::string::npos) return il2cpp::g.string_new("(A)");
+        return il2cpp::g.string_new("");
+    }
+    return res;
+}
+
+void HookTextLocSetInternal(void* self, il2cpp::String* text, const void* method) {
+    origTextLocSetInternal(self, SanitizeSpriteTags(text), method);
+}
+
+void HookTmpSetTextInternal(void* self, il2cpp::String* sourceText, const void* method) {
+    origTmpSetTextInternal(self, SanitizeSpriteTags(sourceText), method);
 }
 
 void HookTmpTextAssign(void* self, il2cpp::String* value, const void* method) {
-    origTmpTextAssign(self, ReplaceBackSprite(value), method);
+    origTmpTextAssign(self, SanitizeSpriteTags(value), method);
 }
 
 void HookUiTextAssign(void* self, il2cpp::String* value, const void* method) {
-    origUiTextAssign(self, ReplaceBackSprite(value), method);
+    origUiTextAssign(self, SanitizeSpriteTags(value), method);
 }
 
-void HookCoachmarkInit(void* self, void* locId, void* player, uint8_t useUI, const void* method) {
-    origCoachmarkInit(self, locId, player, useUI, method);
+void HookCoachmarkInit(void* self, void* locId, void* player, void* textProcessor, const void* method) {
+    origCoachmarkInit(self, locId, player, textProcessor, method);
     SanitizeCoachmarkAction(self);
 }
 
@@ -2562,19 +2621,16 @@ void InstallRemainingHooksOnMainThread() {
         HookFn(il2cpp::FindMethodPtr(cls, "SetResolution", 1), HookGameSetResolution, &origGameSetResolution, "GameResolutionController.SetResolution");
     }
 
-    // 3. PixelPerfectCamera (incluye filtro final de escalado)
+    // 3. PixelPerfectCamera (incluye get_finalBlitFilterMode real)
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "PixelPerfectCamera")) {
         g_clsPpc = cls;
         bool okX = il2cpp::FindFieldOffset(cls, "m_RefResolutionX", g_offPpcRefX);
         bool okY = il2cpp::FindFieldOffset(cls, "m_RefResolutionY", g_offPpcRefY);
         g_hasPpcStretch = il2cpp::FindFieldOffset(cls, "m_StretchFill", g_offPpcStretch);
-        g_hasPpcFilterMode = il2cpp::FindFieldOffset(cls, "m_FilterMode", g_offPpcFilterMode);
-        g_hasPpcUpscaleFilter = il2cpp::FindFieldOffset(cls, "m_UpscaleFilter", g_offPpcUpscaleFilter)
-                             || il2cpp::FindFieldOffset(cls, "upscaleFilter", g_offPpcUpscaleFilter);
         g_hasPpcFields = okX && okY;
         HookFn(il2cpp::FindMethodPtr(cls, "get_offscreenRTSize", 0), HookPpcOffscreenRTSize, &origPpcOffscreenRTSize, "PixelPerfectCamera.get_offscreenRTSize");
         HookFn(il2cpp::FindMethodPtr(cls, "UpdateCameraProperties", 0), HookPpcUpdateCamera, &origPpcUpdateCamera, "PixelPerfectCamera.UpdateCameraProperties");
-        HookFn(il2cpp::FindMethodPtr(cls, "get_requiresUpscalePass", 0), HookPpcRequiresUpscalePass, &origPpcRequiresUpscalePass, "PixelPerfectCamera.get_requiresUpscalePass");
+        HookFn(il2cpp::FindMethodPtr(cls, "get_finalBlitFilterMode", 0), HookPpcGetFinalBlitFilter, &origPpcGetFinalBlitFilter, "PixelPerfectCamera.get_finalBlitFilterMode");
     }
 
     // 4. SosPixelPerfectCamera & CameraResolutionController (optional)
@@ -2582,18 +2638,12 @@ void InstallRemainingHooksOnMainThread() {
         g_clsSosPpc = cls;
         g_hasSosStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offSosStretch);
         g_hasSosRefSize = il2cpp::FindFieldOffset(cls, "referenceSize", g_offSosRefSize);
-        g_hasSosFilterMode = il2cpp::FindFieldOffset(cls, "filterMode", g_offSosFilterMode)
-                          || il2cpp::FindFieldOffset(cls, "m_UpscaleFilter", g_offSosFilterMode)
-                          || il2cpp::FindFieldOffset(cls, "upscaleFilter", g_offSosFilterMode);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookSosDoThing, &origSosDoThing, "SosPixelPerfectCamera.DoThing");
     }
     if (auto* cls = il2cpp::FindClass("UnityEngine.Experimental.Rendering.Universal", "CameraResolutionController")) {
         g_clsCamResCtrl = cls;
         g_hasCamResStretch = il2cpp::FindFieldOffset(cls, "stretchFill", g_offCamResStretch);
         g_hasCamResRefSize = il2cpp::FindFieldOffset(cls, "referenceSize", g_offCamResRefSize);
-        g_hasCamResFilterMode = il2cpp::FindFieldOffset(cls, "filterMode", g_offCamResFilterMode)
-                             || il2cpp::FindFieldOffset(cls, "m_UpscaleFilter", g_offCamResFilterMode)
-                             || il2cpp::FindFieldOffset(cls, "upscaleFilter", g_offCamResFilterMode);
         HookFn(il2cpp::FindMethodPtr(cls, "DoThing", 0), HookCamResDoThing, &origCamResDoThing, "CameraResolutionController.DoThing");
     }
 
@@ -2643,6 +2693,7 @@ void InstallRemainingHooksOnMainThread() {
             il2cpp::FindMethodPtr(g_clsUrpAsset, "set_upscaleMethod", 1));
         fnUrpSetMsaa = reinterpret_cast<decltype(fnUrpSetMsaa)>(
             il2cpp::FindMethodPtr(g_clsUrpAsset, "set_msaaSampleCount", 1));
+        HookFn(il2cpp::FindMethodPtr(g_clsUrpAsset, "get_upscaleMethod", 0), HookUrpGetUpscaleMethod, &origUrpGetUpscaleMethod, "UniversalRenderPipelineAsset.get_upscaleMethod");
         LOGI("Resolved URP asset methods: rp=%p scale=%p upscalingFilter=%p legacyUpscale=%p msaa=%p",
              reinterpret_cast<void*>(fnGraphicsGetCurrentRP),
              reinterpret_cast<void*>(fnUrpSetRenderScale),
@@ -2651,31 +2702,34 @@ void InstallRemainingHooksOnMainThread() {
              reinterpret_cast<void*>(fnUrpSetMsaa));
     }
 
-    // 9b. Filtro de escalado final pixel-perfect: FinalBlitPass + filterMode de texturas
-    if (auto* clsTex = il2cpp::FindClass("UnityEngine", "Texture")) {
-        fnTextureSetFilterMode = reinterpret_cast<decltype(fnTextureSetFilterMode)>(
-            il2cpp::FindMethodPtr(clsTex, "set_filterMode", 1));
-        fnTextureGetWidth = reinterpret_cast<decltype(fnTextureGetWidth)>(
-            il2cpp::FindMethodPtr(clsTex, "get_width", 0));
-        fnTextureGetHeight = reinterpret_cast<decltype(fnTextureGetHeight)>(
-            il2cpp::FindMethodPtr(clsTex, "get_height", 0));
-        if (!fnTextureSetFilterMode && il2cpp::g.resolve_icall) {
-            fnTextureSetFilterMode = reinterpret_cast<decltype(fnTextureSetFilterMode)>(
-                il2cpp::g.resolve_icall("UnityEngine.Texture::set_filterMode"));
-        }
+    // 9b. Filtro de escalado final real de Sea of Stars: EclipseDeferredRenderer + EclipseFinalBlitPass + RenderTargetBufferSystem
+    if (auto* clsRtbs = il2cpp::FindClass("UnityEngine.Rendering.Universal.Internal", "RenderTargetBufferSystem")) {
+        g_hasRtbsFilterMode = il2cpp::FindFieldOffset(clsRtbs, "m_FilterMode", g_offRtbsFilterMode);
+        fnRtbsClear = reinterpret_cast<decltype(fnRtbsClear)>(il2cpp::FindMethodPtr(clsRtbs, "Clear", 1));
+        HookFn(il2cpp::FindMethodPtr(clsRtbs, "Initialize", 1), HookRtbsInit, &origRtbsInit, "RenderTargetBufferSystem.Initialize");
     }
-    if (auto* clsRt = il2cpp::FindClass("UnityEngine.Rendering", "RTHandle")) {
-        g_hasRTHandleRT = il2cpp::FindFieldOffsetHierarchy(clsRt, "m_RT", g_offRTHandleRT);
+    if (auto* clsRd = il2cpp::FindClass("UnityEngine.Rendering.Universal", "RenderingData")) {
+        g_hasRdCameraData = il2cpp::FindFieldOffset(clsRd, "cameraData", g_offRdCameraData);
     }
-    g_clsFinalBlitPass = il2cpp::FindClass("UnityEngine.Rendering.Universal.Internal", "FinalBlitPass");
-    if (g_clsFinalBlitPass) {
-        g_hasFinalBlitSource = il2cpp::FindFieldOffset(g_clsFinalBlitPass, "m_Source", g_offFinalBlitSource);
-        HookFn(il2cpp::FindMethodPtr(g_clsFinalBlitPass, "Execute", 2), HookFinalBlitExecute, &origFinalBlitExecute, "FinalBlitPass.Execute");
+    if (auto* clsCd = il2cpp::FindClass("UnityEngine.Rendering.Universal", "CameraData")) {
+        g_hasCdUpscaleMethod = il2cpp::FindFieldOffset(clsCd, "upscaleMethod", g_offCdUpscaleMethod);
     }
-    LOGI("Final filter resolved: ppcFilterMode=%d ppcUpscale=%d sosFilter=%d camResFilter=%d upscalePassHook=%d finalBlit=%d rtHandle=%d texSet=%d",
-         g_hasPpcFilterMode ? 1 : 0, g_hasPpcUpscaleFilter ? 1 : 0, g_hasSosFilterMode ? 1 : 0,
-         g_hasCamResFilterMode ? 1 : 0, origPpcRequiresUpscalePass ? 1 : 0,
-         origFinalBlitExecute ? 1 : 0, g_hasRTHandleRT ? 1 : 0, fnTextureSetFilterMode ? 1 : 0);
+    if (auto* clsEdr = il2cpp::FindClass("UnityEngine.Rendering.Universal", "EclipseDeferredRenderer")) {
+        g_hasEclipseColorBufSys = il2cpp::FindFieldOffset(clsEdr, "m_ColorBufferSystem", g_offEclipseColorBufSys);
+        HookFn(il2cpp::FindMethodPtr(clsEdr, "Setup", 2), HookEclipseSetup, &origEclipseSetup, "EclipseDeferredRenderer.Setup");
+        HookFn(il2cpp::FindMethodPtr(clsEdr, "FinishRendering", 1), HookEclipseFinish, &origEclipseFinish, "EclipseDeferredRenderer.FinishRendering");
+    }
+    if (auto* clsEfb = il2cpp::FindClass("UnityEngine.Rendering.Universal.Internal", "EclipseFinalBlitPass")) {
+        HookFn(il2cpp::FindMethodPtr(clsEfb, "Execute", 2), HookEclipseFinalBlitExecute, &origEclipseFinalBlitExecute, "EclipseFinalBlitPass.Execute");
+        HookFn(il2cpp::FindMethodPtr(clsEfb, "ExecuteNewCode", 2), HookEclipseFinalBlitExecNew, &origEclipseFinalBlitExecNew, "EclipseFinalBlitPass.ExecuteNewCode");
+    }
+    LOGI("Eclipse upscale resolved: urpGetUpscale=%d ppcFinalFilter=%d rtbsInit=%d rtbsFilter=%d rtbsClear=%d eclipseSetup=%d eclipseFinish=%d eclipseCbs=%d eclipseFinalBlit=%d eclipseExecNew=%d rdCamData=%d(%zu) cdUpscale=%d(%zu)",
+         origUrpGetUpscaleMethod ? 1 : 0, origPpcGetFinalBlitFilter ? 1 : 0,
+         origRtbsInit ? 1 : 0, g_hasRtbsFilterMode ? 1 : 0, fnRtbsClear ? 1 : 0,
+         origEclipseSetup ? 1 : 0, origEclipseFinish ? 1 : 0, g_hasEclipseColorBufSys ? 1 : 0,
+         origEclipseFinalBlitExecute ? 1 : 0, origEclipseFinalBlitExecNew ? 1 : 0,
+         g_hasRdCameraData ? 1 : 0, g_offRdCameraData,
+         g_hasCdUpscaleMethod ? 1 : 0, g_offCdUpscaleMethod);
     if (auto* clsExt = il2cpp::FindClass("UnityEngine.Rendering.Universal", "CameraExtensions")) {
         fnGetCamData = reinterpret_cast<decltype(fnGetCamData)>(
             il2cpp::FindMethodPtr(clsExt, "GetUniversalAdditionalCameraData", 1));
@@ -2906,6 +2960,14 @@ void InstallRemainingHooksOnMainThread() {
         fnTmpGetText = reinterpret_cast<decltype(fnTmpGetText)>(il2cpp::FindMethodPtr(clsTmp, "get_text", 0));
         fnTmpSetText = reinterpret_cast<decltype(fnTmpSetText)>(il2cpp::FindMethodPtr(clsTmp, "set_text", 1));
         HookFn(il2cpp::FindMethodPtr(clsTmp, "set_text", 1), HookTmpTextAssign, &origTmpTextAssign, "TMP_Text.set_text");
+        HookFn(il2cpp::FindMethodPtr(clsTmp, "SetTextInternal", 1), HookTmpSetTextInternal, &origTmpSetTextInternal, "TMP_Text.SetTextInternal");
+    }
+    if (auto* clsLoc = il2cpp::FindClass("Sabotage.Localization", "TextLocalizer")) {
+        g_hasTextLocTmp = il2cpp::FindFieldOffset(clsLoc, "textMeshProText", g_offTextLocTmp);
+        HookFn(il2cpp::FindMethodPtr(clsLoc, "SetTextInternal", 1), HookTextLocSetInternal, &origTextLocSetInternal, "TextLocalizer.SetTextInternal");
+    }
+    if (auto* clsInp = il2cpp::FindClass("", "InputManager")) {
+        HookFn(il2cpp::FindMethodPtr(clsInp, "GetTextButtonImageTag", 3), HookInputGetBtnTag, &origInputGetBtnTag, "InputManager.GetTextButtonImageTag");
     }
     if (auto* clsText = il2cpp::FindClass("UnityEngine.UI", "Text")) {
         HookFn(il2cpp::FindMethodPtr(clsText, "set_text", 1), HookUiTextAssign, &origUiTextAssign, "UI.Text.set_text");
@@ -3122,7 +3184,7 @@ std::string Status() {
         << " scale=" << config::ResScaleValue()
         << " up=" << config::g.upscalerMode.load(std::memory_order_relaxed)
         << " ff=" << PfFinalFilterMode()
-        << " ffHook=" << (origFinalBlitExecute ? 1 : 0)
+        << " ffHook=" << (origEclipseFinalBlitExecute ? 1 : 0)
         << " turbo=" << config::g.turboMode.load(std::memory_order_relaxed);
     return oss.str();
 }
